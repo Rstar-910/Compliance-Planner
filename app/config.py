@@ -39,6 +39,7 @@ class Limits(BaseModel):
     requests_per_minute: int = 60
     tokens_per_minute: int = 100_000
     max_concurrency: int | None = None  # optional cap on in-flight calls (useful for local models)
+    tokens_per_day: int | None = None   # optional daily token cap (free tiers); counted from process start
 
 
 class ModelConfig(BaseModel):

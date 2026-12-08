@@ -251,3 +251,12 @@ async def test_anthropic_adapter_wire_format():
     assert await call_anthropic(client, cfg, req) == ("hi", 5, 2)
     assert seen["url"] == "https://api.anthropic.com/v1/messages"
     assert seen["body"]["system"] == "sys" and seen["body"]["messages"] == [{"role": "user", "content": "q"}]
+
+
+async def test_limiter_daily_cap_blocks_and_reports_remaining():
+    lim = RateLimiter(rpm=1000, tpm=10**9, tpd=100, day_s=0.3)
+    await lim.acquire(80)
+    assert lim.day_remaining() == 20
+    assert lim.estimated_wait(50) > 0.2      # would exceed the daily cap -> router falls back
+    await asyncio.sleep(0.31)
+    assert lim.day_remaining() == 100

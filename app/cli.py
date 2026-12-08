@@ -99,7 +99,8 @@ def evaluate_main():
     write_results_csv(out, summary)
     with open(out.with_suffix(".answers.jsonl"), "w") as f:   # full answers, for inspection
         for r in summary.results:
-            f.write(json.dumps({"id": r.id, "ok": r.ok, "error": r.error, "answer": r.answer}) + "\n")
+            f.write(json.dumps({"id": r.id, "ok": r.ok, "error": r.error, "answer": r.answer,
+                                "judge": r.judge, "trace": r.trace}) + "\n")
     row = summary.row()
     row["models"] = {k: v.chain[:1] for k, v in rt.planner.selection.items()}
     row["judge"] = judge_chain[0]
@@ -119,12 +120,20 @@ async def probe_models(rt, models) -> dict[str, str]:
     bad = {}
 
     async def one(m):
-        try:
-            await rt.router.chat("probe", [m], req, RequestBudget(cap_usd=None))
-        except (AllModelsFailed, BudgetExceeded) as e:
-            bad[m] = str(e)
+        # A transient outage (DNS blip, 503 burst) must not exclude a model: 3 rounds, 20 s apart.
+        for round_ in range(3):
+            try:
+                await rt.router.chat("probe", [m], req, RequestBudget(cap_usd=None))
+                bad.pop(m, None)
+                return
+            except (AllModelsFailed, BudgetExceeded) as e:
+                bad[m] = str(e)
+                if round_ < 2:
+                    await asyncio.sleep(20)
 
     await asyncio.gather(*[one(m) for m, c in models.items() if c.available])
+    for b in rt.router.breakers.values():   # probe failures shouldn't leave breakers open
+        b.consecutive, b.open_until = 0, 0.0
     return bad
 
 
@@ -173,7 +182,8 @@ def optimize_main():
                 log.warning("excluding %s from the search: %s", m, why[:160])
             search = ModelSearch(models, STEPS, optional, eval_fn, spent=lambda: ledger.spent_usd,
                                  budget_usd=args.budget_usd, min_quality=args.min_quality,
-                                 dev_size=args.dev_size, reference_model=args.reference, unhealthy=unhealthy)
+                                 dev_size=args.dev_size, reference_model=args.reference, unhealthy=unhealthy,
+                                 quota=lambda m: rt.router.limiters[m].day_remaining())
             return search, await search.run(scenarios)
         finally:
             await rt.router.aclose()

@@ -108,6 +108,16 @@ class TokenProfile:
             for step, (i, o) in per_step.items():
                 self.tokens.setdefault(step, []).append((i, o))
 
+    def tokens_by_model(self, combo: dict[str, str], n: int, margin: float = 1.25) -> dict[str, float]:
+        """Predicted tokens each model will consume for n answers with this combination."""
+        need: dict[str, float] = {}
+        for step, model in combo.items():
+            if model == SKIP or step not in self.tokens:
+                continue
+            per = statistics.fmean(t[0] + t[1] for t in self.tokens[step])
+            need[model] = need.get(model, 0.0) + per * n * margin
+        return need
+
     def predict(self, combo: dict[str, str], models: dict[str, ModelConfig], margin: float = 1.25) -> float:
         cost = 0.0
         for step, model in combo.items():
@@ -123,10 +133,12 @@ class ModelSearch:
     def __init__(self, models: dict[str, ModelConfig], steps: list[str], optional_steps: set[str],
                  evaluate: EvalFn, spent: Callable[[], float], budget_usd: float, min_quality: float,
                  dev_size: int = 6, reference_model: str | None = None,
-                 unhealthy: dict[str, str] | None = None):
+                 unhealthy: dict[str, str] | None = None,
+                 quota: Callable[[str], float] | None = None):
         self.unhealthy = unhealthy or {}
         self.models = {k: v for k, v in models.items() if v.available and k not in self.unhealthy}
         self.reference_model = reference_model
+        self.quota = quota or (lambda m: float("inf"))   # tokens left under a model's daily cap
         if not self.models:
             raise ValueError("no configured model has its API key set - nothing to search")
         self.steps = steps
@@ -162,6 +174,13 @@ class ModelSearch:
 
     def _stage_cost(self, combo, n) -> float:
         return n * (self.profile.predict(combo, self.models) + self.profile.judge_cost_per_scenario * 1.25)
+
+    def _quota_problem(self, combo, n) -> str | None:
+        for m, need in self.profile.tokens_by_model(combo, n).items():
+            left = self.quota(m)
+            if need > left:
+                return f"{m} needs ~{need:,.0f} tokens, {left:,.0f} left today"
+        return None
 
     @staticmethod
     def _ucb(summary) -> float:
@@ -211,6 +230,10 @@ class ModelSearch:
                     options.append((pred, m, combo))
             for pred, m, combo in sorted(options, key=lambda x: x[0]):
                 # stage a: dev slice
+                q = self._quota_problem(combo, len(dev))
+                if q:
+                    self._record(combo, "dev", "skipped_quota", predicted=pred, note=q)
+                    continue
                 need = self._stage_cost(combo, len(dev))
                 if need > self._remaining():
                     self._record(combo, "dev", "skipped_budget", predicted=pred,
@@ -226,6 +249,10 @@ class ModelSearch:
                     continue
                 self._record(combo, "dev", "promoted", s_dev, pred)
                 # stage b: full set (dev answers come from cache)
+                q = self._quota_problem(combo, len(scenarios) - len(dev))
+                if q:
+                    self._record(combo, "full", "skipped_quota", predicted=pred, note=q)
+                    continue
                 need = self._stage_cost(combo, len(scenarios) - len(dev))
                 if need > self._remaining():
                     self._record(combo, "full", "skipped_budget", predicted=pred,

@@ -3,14 +3,14 @@ steps:
   analyze:
     max_tokens: 500
   draft:
-    max_tokens: 3000
+    max_tokens: 2200
   verify:
     max_tokens: 800
     optional: true        # the optimizer may set it to "skip" if quality holds without it
 
 retrieval:
-  max_chunks: 16          # excerpts shown to the drafting model
+  max_chunks: 24          # excerpts shown to the drafting model
   top_per_query: 30       # candidates per query per retriever before fusion
   per_page: 3             # at most this many chunks from one page
-  neighbors: 4            # add the adjacent same-page chunk of the top hits (rules continue across clauses)
+  neighbors: 0            # adjacent same-page chunks of top hits (measured: no recall gain, more tokens)
   superseded_weight: 0.5  # score multiplier for documents marked superseded

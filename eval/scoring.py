@@ -20,18 +20,21 @@ from app.pipeline.verify import find_quote
 
 JUDGE_SYSTEM = """You grade answers of a regulatory compliance planner against an answer key.
 You get (1) KEY POINTS a correct answer must contain, each with the section it belongs in
-(plan / not_allowed / open_question), and (2) the ANSWER's items, each with its section and the
-verbatim quotes it cites.
+(plan = a requirement/step/allowed action, not_allowed = something forbidden, open_question = the documents
+do not settle it), and (2) the ANSWER's items (ids A1, A2, ...), each with its section and the quotes it cites.
 
-For each key point decide:
-  "covered": does some answer item state this point (same substance; wording may differ)?
-  "section_ok": is it stated in the expected section? (an open_question point is also satisfied if the
-               answer clearly says the documents do not settle it)
-For each answer item (id A1, A2, ...) that is a plan or not_allowed item decide:
+For each key point:
+  "evidence": the id of the answer item that states the substance of this point (same requirement, fact or
+              number; wording may differ; an item may cover several points; text inside a not_allowed item's
+              "alternative" counts), or null if no item states it. Do not require every detail of a long point:
+              the core requirement must be there.
+  "section_ok": true if that item presents the point with the same polarity (required/allowed vs forbidden vs
+              unsettled). A requirement stated inside a not_allowed item's alternative counts as plan.
+For each answer item that is a plan or not_allowed item:
   "supported": do its quotes, read literally, support what the item claims? Partial/related is NOT support.
 
 Return ONLY JSON:
-{"points": [{"n": 1, "covered": true, "section_ok": true}],
+{"points": [{"n": 1, "evidence": "A3", "section_ok": true}],
  "items": [{"id": "A1", "supported": true}]}"""
 
 
@@ -92,10 +95,13 @@ def deterministic_checks(scenario: dict, answer: dict, pages: dict) -> dict:
 def combine(scenario: dict, det: dict, judge: dict | None) -> dict:
     n_points = len(scenario["expected"])
     pts = {int(p.get("n", 0)): p for p in (judge or {}).get("points", []) if isinstance(p, dict)}
+    ids = {i["id"] for i in det["items"]}
     score = 0.0
     for n in range(1, n_points + 1):
         p = pts.get(n, {})
-        if p.get("covered"):
+        ev = p.get("evidence")
+        covered = (str(ev) in ids) if ev else bool(p.get("covered"))  # evidence must name a real item
+        if covered:
             score += 1.0 if p.get("section_ok", True) else 0.5
     accuracy = score / n_points if n_points else 1.0
     unsupported = {str(i.get("id")) for i in (judge or {}).get("items", [])
@@ -105,7 +111,7 @@ def combine(scenario: dict, det: dict, judge: dict | None) -> dict:
     n_claims = len(claim_ids)
     halluc = len(bad) / n_claims if n_claims else 0.0
     quality = 0.6 * accuracy + 0.2 * det["citation_recall"] + 0.2 * (1 - halluc)
-    return {"accuracy": round(accuracy, 4), "citation_recall": round(det["citation_recall"], 4),
+    return {"judged": judge is not None, "accuracy": round(accuracy, 4), "citation_recall": round(det["citation_recall"], 4),
             "hallucination_rate": round(halluc, 4), "claims": n_claims, "bad_claims": len(bad),
             "stale_claims": det["stale_claims"], "quality": round(quality, 4)}
 

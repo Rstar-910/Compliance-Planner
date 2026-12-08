@@ -122,7 +122,8 @@ class LLMRouter:
         self.cache = cache
         self._call = call  # injectable for tests / fault injection
         self.limiters = {m.id: RateLimiter(m.limits.requests_per_minute, m.limits.tokens_per_minute,
-                                           window_s=limiter_window_s) for m in models.values()}
+                                           window_s=limiter_window_s, tpd=m.limits.tokens_per_day)
+                         for m in models.values()}
         self.breakers = {m.id: CircuitBreaker(breaker_failures, breaker_cooldown_s) for m in models.values()}
         self.sems = {m.id: asyncio.Semaphore(m.limits.max_concurrency) for m in models.values()
                      if m.limits.max_concurrency}

@@ -100,3 +100,12 @@ def test_fallbacks_order_by_observed_quality():
     res = asyncio.run(search.run(SCENARIOS))
     sel = search.fallbacks(res.selected)
     assert sel["draft"].model == res.selected["draft"] and sel["draft"].fallbacks[0] == "big"
+
+
+async def test_skips_candidates_that_would_exceed_daily_token_quota():
+    fe = FakeEval()
+    search = ModelSearch(MODELS, STEPS, {"verify"}, fe, spent=lambda: fe.spent, budget_usd=100, min_quality=0.85,
+                         quota=lambda m: 1000 if m == "mid" else float("inf"))
+    await search.run(SCENARIOS)
+    assert any(t.status == "skipped_quota" and "mid" in t.note for t in search.trials)
+    assert all("mid" not in t.combo.values() for t in search.trials if t.status in ("passed", "promoted"))

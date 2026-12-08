@@ -18,7 +18,7 @@ models:
     api_key_env: GROQ_API_KEY
     model: openai/gpt-oss-20b
     price_per_million_tokens: {input: 0.075, output: 0.30}
-    limits: {requests_per_minute: 30, tokens_per_minute: 8000}
+    limits: {requests_per_minute: 30, tokens_per_minute: 8000, tokens_per_day: 200000}
     extra_body: {reasoning_effort: low}
 
   - id: groq-gpt-oss-120b
@@ -27,7 +27,7 @@ models:
     api_key_env: GROQ_API_KEY
     model: openai/gpt-oss-120b
     price_per_million_tokens: {input: 0.15, output: 0.60}
-    limits: {requests_per_minute: 30, tokens_per_minute: 8000}
+    limits: {requests_per_minute: 30, tokens_per_minute: 8000, tokens_per_day: 200000}
     extra_body: {reasoning_effort: low}
 
   - id: groq-qwen-27b
@@ -36,7 +36,8 @@ models:
     api_key_env: GROQ_API_KEY
     model: qwen/qwen3.8-27b
     price_per_million_tokens: {input: 0.29, output: 0.59}   # assumed list price - verify
-    limits: {requests_per_minute: 30, tokens_per_minute: 8000}
+    limits: {requests_per_minute: 30, tokens_per_minute: 8000, tokens_per_day: 200000}
+    max_output_tokens: 1000   # free tier caps OUTPUT at 1,000 tokens/min (and rejects larger max_tokens)
 
   # ---- Google Gemini (OpenAI-compatible endpoint) -------------------------------------------
   - id: gemini-flash-lite

@@ -1,0 +1,30 @@
+generated_by: optimize
+min_quality: 0.8
+met_bar: false
+judge: groq-gpt-oss-120b
+search_spend_usd: 0.050323
+reference_cost_per_answer: 0.001629
+selected_cost_per_answer: 0.001629
+selected_quality: 0.5372
+steps:
+  analyze:
+    model: groq-gpt-oss-120b
+    fallbacks:
+    - groq-qwen-27b
+    - gemini-flash-lite
+    - groq-gpt-oss-20b
+    - gemini-flash
+  draft:
+    model: groq-gpt-oss-120b
+    fallbacks:
+    - groq-qwen-27b
+    - gemini-flash-lite
+    - groq-gpt-oss-20b
+    - gemini-flash
+  verify:
+    model: groq-gpt-oss-120b
+    fallbacks:
+    - groq-qwen-27b
+    - gemini-flash-lite
+    - groq-gpt-oss-20b
+    - gemini-flash

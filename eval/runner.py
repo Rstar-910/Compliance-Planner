@@ -29,6 +29,7 @@ class ScenarioResult:
     id: str
     ok: bool
     error: str = ""
+    judged: bool = True
     accuracy: float = 0.0
     citation_recall: float = 0.0
     hallucination_rate: float = 1.0
@@ -44,12 +45,15 @@ class ScenarioResult:
     models: str = ""
     calls: list = field(default_factory=list)   # per LLM call: step, model, in, out, cached
     answer: dict = field(default_factory=dict)
+    judge: dict = field(default_factory=dict)   # raw judge verdict (for diagnosis)
+    trace: dict = field(default_factory=dict)   # retrieval + raw draft (for diagnosis)
 
 
 @dataclass
 class EvalSummary:
     n: int
     ok: int
+    unjudged: int
     accuracy: float
     citation_recall: float
     hallucination_rate: float
@@ -106,13 +110,13 @@ async def run_one(rt: Runtime, scenario: dict, selection: dict[str, StepSelectio
     scores = scoring.combine(scenario, det, verdict)
     raw_total, raw_bad = scoring.raw_draft_grounding(trace, rt.index.pages)
     return ScenarioResult(
-        scenario["id"], True, accuracy=scores["accuracy"], citation_recall=scores["citation_recall"],
+        scenario["id"], True, judged=scores["judged"], accuracy=scores["accuracy"], citation_recall=scores["citation_recall"],
         hallucination_rate=scores["hallucination_rate"], quality=scores["quality"], claims=scores["claims"],
         bad_claims=scores["bad_claims"], stale_claims=scores["stale_claims"], raw_claims=raw_total,
         raw_ungrounded=raw_bad, cost_usd=trace.get("nominal_cost_usd", answer["usage"]["cost_usd"]),
         judge_cost_usd=judge_cost, latency_ms=trace.get("nominal_latency_ms", answer["usage"]["latency_ms"]),
         models=",".join(f"{m['step']}={m['model']}" for m in answer["usage"]["models"]),
-        calls=trace.get("calls", []), answer=answer)
+        calls=trace.get("calls", []), answer=answer, judge=verdict or {}, trace=trace)
 
 
 async def evaluate(rt: Runtime, scenarios: list[dict], judge_chain: list[str],
@@ -130,18 +134,22 @@ async def evaluate(rt: Runtime, scenarios: list[dict], judge_chain: list[str],
 
 def summarize(results: list[ScenarioResult]) -> EvalSummary:
     ok = [r for r in results if r.ok]
+    # Failed answers count as quality 0 so a cheap-but-flaky model can't look good. Answers the
+    # judge could not grade (judge provider down) are left out of the judged means instead of
+    # counting as 0: that is a measurement failure, not an answer failure.
+    graded = [r for r in results if not r.ok or r.judged]
+    ng = len(graded)
     n = len(results)
     mean = lambda xs: statistics.fmean(xs) if xs else 0.0
-    # Failed answers count as quality 0 so a cheap-but-flaky model can't look good.
     claims = sum(r.claims for r in ok)
     raw_claims = sum(r.raw_claims for r in ok)
     return EvalSummary(
-        n=n, ok=len(ok),
-        accuracy=sum(r.accuracy for r in ok) / n if n else 0.0,
+        n=n, ok=len(ok), unjudged=n - ng,
+        accuracy=sum(r.accuracy for r in graded if r.ok) / ng if ng else 0.0,
         citation_recall=sum(r.citation_recall for r in ok) / n if n else 0.0,
         hallucination_rate=(sum(r.bad_claims for r in ok) / claims) if claims else 0.0,
         raw_hallucination_rate=(sum(r.raw_ungrounded for r in ok) / raw_claims) if raw_claims else 0.0,
-        quality=sum(r.quality for r in ok) / n if n else 0.0,
+        quality=sum(r.quality for r in graded if r.ok) / ng if ng else 0.0,
         cost_per_answer=mean([r.cost_usd for r in results]),
         p50_latency_ms=_pct([r.latency_ms for r in ok], 0.5),
         p95_latency_ms=_pct([r.latency_ms for r in ok], 0.95),
@@ -152,7 +160,7 @@ def summarize(results: list[ScenarioResult]) -> EvalSummary:
 
 def write_results_csv(path: Path, summary: EvalSummary) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    cols = ["id", "ok", "error", "quality", "accuracy", "citation_recall", "hallucination_rate", "claims",
+    cols = ["id", "ok", "error", "judged", "quality", "accuracy", "citation_recall", "hallucination_rate", "claims",
             "bad_claims", "stale_claims", "raw_claims", "raw_ungrounded", "cost_usd", "judge_cost_usd",
             "latency_ms", "models"]
     with open(path, "w", newline="") as f:

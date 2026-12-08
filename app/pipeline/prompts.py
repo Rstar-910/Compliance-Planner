@@ -32,7 +32,7 @@ Rules:
 1. Every plan and not_allowed item needs at least one citation: {"chunk": "C<n>", "quote": "<exact words>"}.
    The quote must be copied VERBATIM from that excerpt (8-40 words, no paraphrase, no ellipsis).
 2. Only state what the cited quote actually says. If no excerpt supports a point, put it in open_questions.
-3. Excerpts are labelled with issuer, date and status. When two excerpts conflict, follow the one in force \
+3. Each excerpt shows its document (see the Documents legend for issuer, date and status). When two excerpts conflict, follow the one in force \
 (status in_force, or the later one) and say in "why" which document you relied on and which it replaces.
    Never cite a document marked superseded as the current rule.
 4. Be thorough and specific. Include EVERY requirement in the excerpts that applies to the scenario:
@@ -40,7 +40,12 @@ Rules:
    deadlines), technical controls (API keys, static IP, authentication), hosting, order tagging,
    risk management, client undertakings/terms, audits, and who is responsible. 5-12 plan steps is typical.
    One requirement per step; do not merge unrelated requirements.
-5. If the scenario is fully allowed, not_allowed is []. If everything is settled, open_questions is [].
+5. Answer the question actually asked: the FIRST plan or not_allowed item states the bottom line (is it allowed /
+   what is the current rule), with its citation. When a later document amends or replaces an earlier one, say what
+   the current rule is and which document it replaced.
+6. If the scenario is fully allowed, not_allowed is []. If everything is settled, open_questions is [].
+   Do not list as open questions things outside these documents (other laws, other regulators) unless the
+   scenario depends on them.
 
 Return ONLY a JSON object:
 {"plan": [{"step": "...", "why": "...", "citations": [{"chunk": "C1", "quote": "..."}]}],
@@ -49,17 +54,21 @@ Return ONLY a JSON object:
 
 
 def format_excerpts(retrieved) -> tuple[str, dict[str, object]]:
-    """Render retrieved chunks as [C1]..[Cn]; return text and the label->Retrieved map."""
-    lines, labels = [], {}
+    """Render retrieved chunks as [C1]..[Cn]; return text and the label->Retrieved map.
+    Document details (name, issuer, date, status) are listed once in a legend to save tokens."""
+    docs: dict[str, str] = {}
+    legend, lines, labels = [], [], {}
+    for r in retrieved:
+        d = r.chunk.doc
+        if d not in docs:
+            docs[d] = f"D{d.split('_')[0]}"
+            status = r.status + (f", replaced by {r.replaced_by}" if r.replaced_by else "")
+            legend.append(f"{docs[d]} = {d} ({r.issuer}, {r.date}, {status})")
     for n, r in enumerate(retrieved, 1):
         label = f"C{n}"
         labels[label] = r
-        status = r.status
-        if r.replaced_by:
-            status += f" (replaced by {r.replaced_by})"
-        lines.append(f"[{label}] {r.chunk.doc} | page {r.chunk.page} | {r.issuer} {r.date} | status: {status}\n"
-                     f"{r.chunk.text}")
-    return "\n\n".join(lines), labels
+        lines.append(f"[{label} | {docs[r.chunk.doc]} p.{r.chunk.page}] {r.chunk.text}")
+    return "Documents:\n" + "\n".join(legend) + "\n\nExcerpts:\n" + "\n\n".join(lines), labels
 
 
 def draft_user(scenario: str, analysis: dict, excerpts: str) -> str:
