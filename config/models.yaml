@@ -11,15 +11,7 @@
 # cost accounting, budget caps and the optimizer even when you develop on a free tier.
 
 models:
-  # ---- Groq (OpenAI-compatible, free tier available) -------------------------------------
-  - id: groq-llama-8b
-    api: openai
-    base_url: https://api.groq.com/openai/v1
-    api_key_env: GROQ_API_KEY
-    model: llama-3.1-8b-instant
-    price_per_million_tokens: {input: 0.05, output: 0.08}
-    limits: {requests_per_minute: 30, tokens_per_minute: 6000}
-
+  # ---- Groq (OpenAI-compatible). Free tier: 8,000 tokens/min and 1,000 requests/day per model.
   - id: groq-gpt-oss-20b
     api: openai
     base_url: https://api.groq.com/openai/v1
@@ -29,47 +21,58 @@ models:
     limits: {requests_per_minute: 30, tokens_per_minute: 8000}
     extra_body: {reasoning_effort: low}
 
-  - id: groq-llama-70b
+  - id: groq-gpt-oss-120b
     api: openai
     base_url: https://api.groq.com/openai/v1
     api_key_env: GROQ_API_KEY
-    model: llama-3.3-70b-versatile
-    price_per_million_tokens: {input: 0.59, output: 0.79}
-    limits: {requests_per_minute: 30, tokens_per_minute: 12000}
+    model: openai/gpt-oss-120b
+    price_per_million_tokens: {input: 0.15, output: 0.60}
+    limits: {requests_per_minute: 30, tokens_per_minute: 8000}
+    extra_body: {reasoning_effort: low}
 
-  # ---- Google Gemini (OpenAI-compatible endpoint, free tier available) -------------------
+  - id: groq-qwen-27b
+    api: openai
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: qwen/qwen3.8-27b
+    price_per_million_tokens: {input: 0.29, output: 0.59}   # assumed list price - verify
+    limits: {requests_per_minute: 30, tokens_per_minute: 8000}
+
+  # ---- Google Gemini (OpenAI-compatible endpoint) -------------------------------------------
   - id: gemini-flash-lite
     api: openai
     base_url: https://generativelanguage.googleapis.com/v1beta/openai
     api_key_env: GEMINI_API_KEY
-    model: gemini-2.5-flash-lite
-    price_per_million_tokens: {input: 0.10, output: 0.40}
-    limits: {requests_per_minute: 15, tokens_per_minute: 250000}
+    model: gemini-3.5-flash-lite
+    price_per_million_tokens: {input: 0.10, output: 0.40}   # assumed list price - verify
+    limits: {requests_per_minute: 10, tokens_per_minute: 250000}
+    extra_body: {reasoning_effort: minimal}   # thinking tokens count against max_tokens
 
   - id: gemini-flash
     api: openai
     base_url: https://generativelanguage.googleapis.com/v1beta/openai
     api_key_env: GEMINI_API_KEY
-    model: gemini-2.5-flash
-    price_per_million_tokens: {input: 0.30, output: 2.50}
-    limits: {requests_per_minute: 10, tokens_per_minute: 250000}
-    extra_body: {reasoning_effort: low}
+    model: gemini-3.5-flash
+    price_per_million_tokens: {input: 0.30, output: 2.50}   # assumed list price - verify
+    limits: {requests_per_minute: 5, tokens_per_minute: 250000}
+    timeout_s: 90
+    extra_body: {reasoning_effort: low}       # thinking tokens count against max_tokens
 
   # ---- Anthropic (Messages API) -----------------------------------------------------------
   - id: claude-haiku
     api: anthropic
     base_url: https://api.anthropic.com
     api_key_env: ANTHROPIC_API_KEY
-    model: ${ANTHROPIC_SMALL_MODEL:-claude-haiku-4-5}
-    price_per_million_tokens: {input: 1.00, output: 5.00}
+    model: ${ANTHROPIC_SMALL_MODEL:-claude-haiku-5-5}
+    price_per_million_tokens: {input: 1.00, output: 5.00}    # assumed list price - verify
     limits: {requests_per_minute: 50, tokens_per_minute: 50000}
 
   - id: claude-sonnet
     api: anthropic
     base_url: https://api.anthropic.com
     api_key_env: ANTHROPIC_API_KEY
-    model: ${ANTHROPIC_LARGE_MODEL:-claude-sonnet-4-5}
-    price_per_million_tokens: {input: 3.00, output: 15.00}
+    model: ${ANTHROPIC_LARGE_MODEL:-claude-sonnet-5-5}
+    price_per_million_tokens: {input: 3.00, output: 15.00}   # assumed list price - verify
     limits: {requests_per_minute: 50, tokens_per_minute: 30000}
 
   # ---- Local model via Ollama (OpenAI-compatible, no key). Uncomment to use. --------------

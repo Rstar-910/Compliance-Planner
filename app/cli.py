@@ -69,12 +69,14 @@ def evaluate_main():
                     help="hard cap on money this run may spend (pipeline + judge)")
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--cache", action="store_true", help="reuse cached model responses (latency then nominal)")
+    ap.add_argument("--queue-wait", type=float, default=120.0,
+                    help="max seconds to wait for a rate-limit slot before falling back")
     args = ap.parse_args()
 
     from app.runtime import build_runtime
     from eval.runner import evaluate, load_scenarios, write_results_csv
 
-    s = settings()
+    s = settings().model_copy(update={"max_queue_wait_s": args.queue_wait})
     scenarios = load_scenarios(ROOT / args.eval)
     if args.limit:
         scenarios = scenarios[: args.limit]
@@ -95,6 +97,9 @@ def evaluate_main():
         sys.exit(f"evaluation stopped: {e}")
     out = ROOT / args.out
     write_results_csv(out, summary)
+    with open(out.with_suffix(".answers.jsonl"), "w") as f:   # full answers, for inspection
+        for r in summary.results:
+            f.write(json.dumps({"id": r.id, "ok": r.ok, "error": r.error, "answer": r.answer}) + "\n")
     row = summary.row()
     row["models"] = {k: v.chain[:1] for k, v in rt.planner.selection.items()}
     row["judge"] = judge_chain[0]
@@ -102,6 +107,25 @@ def evaluate_main():
     (out.with_suffix(".summary.json")).write_text(json.dumps(row, indent=2))
     print(json.dumps(row, indent=2))
     print(f"per-scenario results: {out}")
+
+
+async def probe_models(rt, models) -> dict[str, str]:
+    """One tiny call per available model (through the router: retries, limits and budget apply).
+    Models that still fail are left out of the search instead of poisoning it."""
+    from app.llm.budget import RequestBudget
+    from app.llm.types import AllModelsFailed, ChatRequest
+    req = ChatRequest(messages=[{"role": "user", "content": 'Reply with the JSON object {"ok": true}'}],
+                      max_tokens=50, json_mode=True)
+    bad = {}
+
+    async def one(m):
+        try:
+            await rt.router.chat("probe", [m], req, RequestBudget(cap_usd=None))
+        except (AllModelsFailed, BudgetExceeded) as e:
+            bad[m] = str(e)
+
+    await asyncio.gather(*[one(m) for m, c in models.items() if c.available])
+    return bad
 
 
 # ---------------------------------------------------------------- optimize
@@ -117,6 +141,9 @@ def optimize_main():
     ap.add_argument("--selected-out", default="config/selected.yaml")
     ap.add_argument("--report", default="reports/optimize.csv")
     ap.add_argument("--no-cache", action="store_true")
+    ap.add_argument("--reference", default=None, help="model for the reference run (default: priciest healthy)")
+    ap.add_argument("--queue-wait", type=float, default=900.0,
+                    help="max seconds to wait for a rate-limit slot (no fallbacks while measuring)")
     args = ap.parse_args()
 
     from app.pipeline.planner import STEPS
@@ -124,7 +151,7 @@ def optimize_main():
     from eval.runner import evaluate, load_scenarios
     from optimize.search import ModelSearch, write_report, write_selected
 
-    s = settings()
+    s = settings().model_copy(update={"max_queue_wait_s": args.queue_wait})
     scenarios = load_scenarios(ROOT / args.eval)
     ledger = BudgetLedger(args.budget_usd)
     cache = None if args.no_cache else ResponseCache(ROOT / "reports/cache/llm_cache.jsonl")
@@ -139,16 +166,19 @@ def optimize_main():
         return await evaluate(rt, subset, judge_chain, selection=selection, concurrency=args.concurrency,
                               per_answer_cap=None)
 
-    search = ModelSearch(models, STEPS, optional, eval_fn, spent=lambda: ledger.spent_usd,
-                         budget_usd=args.budget_usd, min_quality=args.min_quality, dev_size=args.dev_size)
-
     async def go():
         try:
-            return await search.run(scenarios)
+            unhealthy = await probe_models(rt, models)
+            for m, why in unhealthy.items():
+                log.warning("excluding %s from the search: %s", m, why[:160])
+            search = ModelSearch(models, STEPS, optional, eval_fn, spent=lambda: ledger.spent_usd,
+                                 budget_usd=args.budget_usd, min_quality=args.min_quality,
+                                 dev_size=args.dev_size, reference_model=args.reference, unhealthy=unhealthy)
+            return search, await search.run(scenarios)
         finally:
             await rt.router.aclose()
 
-    result = asyncio.run(go())
+    search, result = asyncio.run(go())
     selection = search.fallbacks(result.selected)
     ref = next((t for t in search.trials if t.status == "reference"), None)
     chosen = next((t for t in reversed(search.trials) if t.stage == "full" and t.combo == result.selected), ref)

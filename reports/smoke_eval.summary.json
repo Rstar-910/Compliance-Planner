@@ -1,0 +1,26 @@
+{
+  "n": 4,
+  "ok": 4,
+  "accuracy": 0.527075,
+  "citation_recall": 0.670825,
+  "hallucination_rate": 0.0,
+  "raw_hallucination_rate": 0.0,
+  "quality": 0.650425,
+  "cost_per_answer": 0.002507,
+  "p50_latency_ms": 111284.4,
+  "p95_latency_ms": 151583.6,
+  "judge_cost_usd": 0.001569,
+  "models": {
+    "analyze": [
+      "gemini-flash"
+    ],
+    "draft": [
+      "gemini-flash"
+    ],
+    "verify": [
+      "gemini-flash"
+    ]
+  },
+  "judge": "groq-gpt-oss-120b",
+  "eval_spend_usd": 0.011596
+}

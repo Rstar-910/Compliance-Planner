@@ -91,6 +91,7 @@ class Settings(BaseModel):
     max_cost_per_request_usd: float
     request_timeout_s: float
     max_attempts: int
+    max_queue_wait_s: float
     breaker_failures: int
     breaker_cooldown_s: float
 
@@ -112,6 +113,7 @@ def load_settings() -> Settings:
         max_cost_per_request_usd=float(os.environ.get("MAX_COST_PER_REQUEST_USD", "0.10")),
         request_timeout_s=float(os.environ.get("REQUEST_TIMEOUT_S", "180")),
         max_attempts=int(os.environ.get("LLM_MAX_ATTEMPTS", "3")),
+        max_queue_wait_s=float(os.environ.get("LLM_MAX_QUEUE_WAIT_S", "30")),
         breaker_failures=int(os.environ.get("BREAKER_FAILURES", "5")),
         breaker_cooldown_s=float(os.environ.get("BREAKER_COOLDOWN_S", "30")),
     )
@@ -144,6 +146,10 @@ def load_selection(path: Path, models: dict[str, ModelConfig], steps: list[str])
     # Before optimize has run: quality-first (priciest model first, as a proxy for capability).
     default_chain = sorted(models, key=lambda m: -(models[m].price_per_million_tokens.output
                                                    + models[m].price_per_million_tokens.input))
+    # Models without a key can't answer; leave them out (unless nothing is configured at all,
+    # so the API still returns a clear "env var X not set" error).
+    if any(models[m].available for m in models):
+        default_chain = [m for m in default_chain if models[m].available]
     out: dict[str, StepSelection] = {}
     for step in steps:
         sel = raw.get(step)
@@ -152,13 +158,32 @@ def load_selection(path: Path, models: dict[str, ModelConfig], steps: list[str])
             continue
         chain = []
         if sel:
-            chain = [m for m in [sel.get("model"), *sel.get("fallbacks", [])] if m in models]
+            chain = [m for m in [sel.get("model"), *sel.get("fallbacks", [])] if m in default_chain]
         # Any configured model not in the chain is appended as a last-resort fallback.
         chain += [m for m in default_chain if m not in chain]
         out[step] = StepSelection(model=chain[0], fallbacks=chain[1:])
     return out
 
 
+def load_dotenv(path: Path) -> None:
+    """Minimal .env loader for local runs (docker compose passes .env itself). Never overrides
+    variables already set in the environment."""
+    if not path.exists():
+        return
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        val = val.strip()
+        if val[:1] in "\"'" and val[-1:] == val[:1]:
+            val = val[1:-1]
+        else:
+            val = val.split(" #", 1)[0].strip()
+        os.environ.setdefault(key.strip(), val)
+
+
 @lru_cache
 def settings() -> Settings:
+    load_dotenv(ROOT / ".env")
     return load_settings()

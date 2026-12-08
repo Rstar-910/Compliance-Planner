@@ -77,7 +77,7 @@ async def judge(rt: Runtime, judge_chain: list[str], scenario: dict, items: list
     budget = RequestBudget(cap_usd=None)
     req = ChatRequest(messages=[{"role": "system", "content": scoring.JUDGE_SYSTEM},
                                 {"role": "user", "content": scoring.judge_user(scenario, items)}],
-                      max_tokens=1500, json_mode=True)
+                      max_tokens=1200, json_mode=True)
     try:
         res = await rt.router.chat("judge", judge_chain, req, budget)
         return parse_json(res.text), sum(c.cost_usd for c in budget.calls)

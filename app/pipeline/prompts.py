@@ -35,7 +35,11 @@ Rules:
 3. Excerpts are labelled with issuer, date and status. When two excerpts conflict, follow the one in force \
 (status in_force, or the later one) and say in "why" which document you relied on and which it replaces.
    Never cite a document marked superseded as the current rule.
-4. Be specific (registrations, approvals, technical controls, who is responsible). 3-10 plan steps is typical.
+4. Be thorough and specific. Include EVERY requirement in the excerpts that applies to the scenario:
+   registrations/empanelment, exchange approvals, thresholds and numbers (e.g. orders per second, fees,
+   deadlines), technical controls (API keys, static IP, authentication), hosting, order tagging,
+   risk management, client undertakings/terms, audits, and who is responsible. 5-12 plan steps is typical.
+   One requirement per step; do not merge unrelated requirements.
 5. If the scenario is fully allowed, not_allowed is []. If everything is settled, open_questions is [].
 
 Return ONLY a JSON object:

@@ -1,0 +1,5 @@
+id,ok,error,quality,accuracy,citation_recall,hallucination_rate,claims,bad_claims,stale_claims,raw_claims,raw_ungrounded,cost_usd,judge_cost_usd,latency_ms,models
+S01,True,,0.575,0.375,0.75,0.0,4,0,0,6,0,0.00439788,0.000543,151583.6,"analyze=gemini-flash,draft=gemini-flash-lite,verify=groq-qwen-27b"
+S02,True,,0.4667,0.3333,0.3333,0.0,4,0,0,5,0,0.00122741,0.0002242,20685.1,"analyze=groq-qwen-27b,draft=gemini-flash-lite,verify=groq-gpt-oss-120b"
+S03,True,,0.56,0.4,0.6,0.0,4,0,0,4,0,0.0019976,0.00047879999999999993,111284.4,"analyze=gemini-flash,draft=gemini-flash-lite,verify=gemini-flash"
+S04,True,,1.0,1.0,1.0,0.0,9,0,0,9,0,0.00240482,0.00032260000000000004,9633.5,"analyze=groq-qwen-27b,draft=groq-gpt-oss-120b,verify=groq-qwen-27b"

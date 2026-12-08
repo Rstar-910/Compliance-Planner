@@ -146,11 +146,14 @@ async def test_api_30_parallel_totals_exact(index, models_yaml, tmp_path):
 
 
 async def test_api_30_parallel_global_cap_never_exceeded(index, models_yaml, tmp_path):
-    rt = runtime(index, models_yaml, tmp_path, FakeLLM(latency=0.02), total=0.3)
+    # Under budget pressure the router first falls back to cheaper models; with $0.01 for 30
+    # requests even the cheapest model runs out, so some requests must get a clean 402.
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM(latency=0.02), total=0.01)
     rs = await call_api(rt, [{"scenario": SCENARIO}] * 30)
     codes = {r.status_code for r in rs}
     assert codes <= {200, 402} and 402 in codes
-    assert rt.ledger.spent_usd <= 0.3 + 1e-9
+    assert all(r.json()["error"]["type"] == "budget_exceeded" for r in rs if r.status_code == 402)
+    assert rt.ledger.spent_usd <= 0.01 + 1e-9
     assert rt.ledger.reserved_usd == pytest.approx(0, abs=1e-9)
 
 

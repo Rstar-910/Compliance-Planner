@@ -122,8 +122,11 @@ class TokenProfile:
 class ModelSearch:
     def __init__(self, models: dict[str, ModelConfig], steps: list[str], optional_steps: set[str],
                  evaluate: EvalFn, spent: Callable[[], float], budget_usd: float, min_quality: float,
-                 dev_size: int = 6):
-        self.models = {k: v for k, v in models.items() if v.available}
+                 dev_size: int = 6, reference_model: str | None = None,
+                 unhealthy: dict[str, str] | None = None):
+        self.unhealthy = unhealthy or {}
+        self.models = {k: v for k, v in models.items() if v.available and k not in self.unhealthy}
+        self.reference_model = reference_model
         if not self.models:
             raise ValueError("no configured model has its API key set - nothing to search")
         self.steps = steps
@@ -170,7 +173,9 @@ class ModelSearch:
     # ---------------------------------------------------------------- search
     async def run(self, scenarios: list[dict]) -> SearchResult:
         dev = stratified_dev_slice(scenarios, self.dev_size)
-        strongest = max(self.models, key=self._price)
+        for m, why in self.unhealthy.items():
+            self._record({s: m for s in self.steps}, "probe", "unavailable", note=why[:200])
+        strongest = self.reference_model if self.reference_model in self.models else max(self.models, key=self._price)
         reference = {s: strongest for s in self.steps}
         current = dict(reference)
         result = SearchResult(selected=dict(current), reference=reference)
@@ -260,6 +265,7 @@ class ModelSearch:
                 continue
             others = [m for m in self.models if m != primary]
             others.sort(key=lambda m: (-best_q.get((step, m), -1), -self._price(m)))
+            others += list(self.unhealthy)  # down during the search; may recover, so last resort
             out[step] = StepSelection(model=primary, fallbacks=others)
         return out
 
