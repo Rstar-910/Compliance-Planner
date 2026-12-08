@@ -122,6 +122,8 @@ async def probe_models(rt, models) -> dict[str, str]:
     async def one(m):
         # A transient outage (DNS blip, 503 burst) must not exclude a model: 3 rounds, 20 s apart.
         for round_ in range(3):
+            b = rt.router.breakers[m]
+            b.consecutive, b.open_until = 0, 0.0   # each round gets a real attempt
             try:
                 await rt.router.chat("probe", [m], req, RequestBudget(cap_usd=None))
                 bad.pop(m, None)
@@ -153,11 +155,12 @@ def optimize_main():
     ap.add_argument("--reference", default=None, help="model for the reference run (default: priciest healthy)")
     ap.add_argument("--queue-wait", type=float, default=900.0,
                     help="max seconds to wait for a rate-limit slot (no fallbacks while measuring)")
+    ap.add_argument("--exclude", nargs="*", default=[], help="model ids to leave out of the search")
     args = ap.parse_args()
 
     from app.pipeline.planner import STEPS
     from app.runtime import build_runtime
-    from eval.runner import evaluate, load_scenarios
+    from eval.runner import QuotaExhausted, evaluate, load_scenarios
     from optimize.search import ModelSearch, write_report, write_selected
 
     s = settings().model_copy(update={"max_queue_wait_s": args.queue_wait})
@@ -165,7 +168,7 @@ def optimize_main():
     ledger = BudgetLedger(args.budget_usd)
     cache = None if args.no_cache else ResponseCache(ROOT / "reports/cache/llm_cache.jsonl")
     rt = build_runtime(s, ledger=ledger, cache=cache)
-    models = rt.router.models
+    models = {k: v for k, v in rt.router.models.items() if k not in set(args.exclude)}
     judge_chain = _judge_chain(models, args.judge)
     optional = {k for k, v in load_pipeline(s.pipeline_path).get("steps", {}).items() if v.get("optional")}
 
@@ -183,7 +186,8 @@ def optimize_main():
             search = ModelSearch(models, STEPS, optional, eval_fn, spent=lambda: ledger.spent_usd,
                                  budget_usd=args.budget_usd, min_quality=args.min_quality,
                                  dev_size=args.dev_size, reference_model=args.reference, unhealthy=unhealthy,
-                                 quota=lambda m: rt.router.limiters[m].day_remaining())
+                                 quota=lambda m: rt.router.limiters[m].day_remaining(),
+                                 stop_exceptions=(BudgetExceeded, QuotaExhausted))
             return search, await search.run(scenarios)
         finally:
             await rt.router.aclose()
@@ -197,9 +201,18 @@ def optimize_main():
             "reference_cost_per_answer": ref.cost_per_answer if ref else None,
             "selected_cost_per_answer": chosen.cost_per_answer if chosen else None,
             "selected_quality": chosen.quality if chosen else None}
-    write_selected(ROOT / args.selected_out, selection, meta)
     write_report(ROOT / args.report, search.trials, STEPS)
+    if result.interrupted and ref is None:
+        # The reference never completed: keep the existing selected.yaml untouched.
+        print(f"stopped early ({result.interrupted}) before the reference run finished; {args.selected_out} "
+              f"unchanged. Re-run the same command later: answers so far are cached and reused.")
+        sys.exit(3)
+    write_selected(ROOT / args.selected_out, selection, {**meta, "interrupted": result.interrupted or None})
     print(json.dumps({"selected": result.selected, **meta}, indent=2))
     print(f"wrote {args.selected_out} and {args.report} ({len(search.trials)} rows)")
+    if result.interrupted:
+        print(f"stopped early ({result.interrupted}); best validated combination so far written. "
+              f"Re-run the same command later to continue: cached answers are reused.")
+        sys.exit(3)
     if not result.met_bar:
         sys.exit(2)

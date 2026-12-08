@@ -88,7 +88,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         except AllModelsFailed as e:
             if e.kind == "budget_exceeded":
                 return error(402, "budget_exceeded", str(e))
-            if e.kind == "rate_limited":
+            if e.kind in ("rate_limited", "quota_exhausted"):
                 return error(429, "rate_limited", "all configured models are rate-limited; retry later",
                              headers={"Retry-After": "10"})
             if e.kind == "timeout":

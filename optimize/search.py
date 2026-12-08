@@ -67,6 +67,7 @@ class SearchResult:
     reference: dict[str, str]
     trials: list[Trial] = field(default_factory=list)
     met_bar: bool = False
+    interrupted: str = ""        # set when the run stopped early (budget or daily quota); rerun to resume
 
 
 def stratified_dev_slice(scenarios: list[dict], k: int = 6) -> list[dict]:
@@ -134,11 +135,13 @@ class ModelSearch:
                  evaluate: EvalFn, spent: Callable[[], float], budget_usd: float, min_quality: float,
                  dev_size: int = 6, reference_model: str | None = None,
                  unhealthy: dict[str, str] | None = None,
-                 quota: Callable[[str], float] | None = None):
+                 quota: Callable[[str], float] | None = None,
+                 stop_exceptions: tuple = (BudgetExceeded,)):
         self.unhealthy = unhealthy or {}
         self.models = {k: v for k, v in models.items() if v.available and k not in self.unhealthy}
         self.reference_model = reference_model
         self.quota = quota or (lambda m: float("inf"))   # tokens left under a model's daily cap
+        self.stop_exceptions = stop_exceptions
         if not self.models:
             raise ValueError("no configured model has its API key set - nothing to search")
         self.steps = steps
@@ -175,6 +178,12 @@ class ModelSearch:
     def _stage_cost(self, combo, n) -> float:
         return n * (self.profile.predict(combo, self.models) + self.profile.judge_cost_per_scenario * 1.25)
 
+    def _stopped(self, result, combo, stage, e, pred=0.0) -> SearchResult:
+        status = "budget_exhausted" if isinstance(e, BudgetExceeded) else "quota_exhausted"
+        self._record(combo, stage, status, predicted=pred, note=str(e)[:200])
+        result.interrupted = status
+        return result
+
     def _quota_problem(self, combo, n) -> str | None:
         for m, need in self.profile.tokens_by_model(combo, n).items():
             left = self.quota(m)
@@ -201,10 +210,9 @@ class ModelSearch:
 
         try:
             ref = await self.evaluate(reference, scenarios)
-        except BudgetExceeded:
-            self._record(reference, "full", "budget_exhausted",
-                         note="budget too small for even the reference run")
-            return result
+        except self.stop_exceptions as e:
+            result.trials = self.trials
+            return self._stopped(result, reference, "full", e)
         self.profile.add_results([r for r in ref.results if r.ok])
         self.profile.judge_cost_per_scenario = ref.judge_cost_usd / max(1, ref.n)
         ok = ref.quality >= self.bar
@@ -241,9 +249,8 @@ class ModelSearch:
                     continue
                 try:
                     s_dev = await self.evaluate(combo, dev)
-                except BudgetExceeded:
-                    self._record(combo, "dev", "budget_exhausted", predicted=pred)
-                    return self._finish(result, current)
+                except self.stop_exceptions as e:
+                    return self._stopped(self._finish(result, current), combo, "dev", e, pred)
                 if self._ucb(s_dev) < self.bar:
                     self._record(combo, "dev", "pruned", s_dev, pred)
                     continue
@@ -260,9 +267,8 @@ class ModelSearch:
                     continue
                 try:
                     s_full = await self.evaluate(combo, scenarios)
-                except BudgetExceeded:
-                    self._record(combo, "full", "budget_exhausted", predicted=pred)
-                    return self._finish(result, current)
+                except self.stop_exceptions as e:
+                    return self._stopped(self._finish(result, current), combo, "full", e, pred)
                 if s_full.quality >= self.bar:
                     self._record(combo, "full", "passed", s_full, pred)
                     current = combo

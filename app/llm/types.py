@@ -45,6 +45,13 @@ class RateLimitError(LLMError):
         self.retry_after = retry_after
 
 
+class DailyQuotaExceeded(RateLimitError):
+    """429 caused by a per-DAY cap (free tiers). Retrying soon won't help: fall back, or stop a
+    measurement run and resume later."""
+    retryable = False
+    kind = "quota_exhausted"
+
+
 class ProviderError(LLMError):
     """5xx, overloaded, connection reset, malformed response..."""
     retryable = True
@@ -63,6 +70,11 @@ class LLMTimeout(LLMError):
 class BadRequestError(LLMError):
     """4xx other than 429 - retrying the same model won't help; try the next one."""
     kind = "bad_request"
+
+
+class JSONGenerationError(BadRequestError):
+    """The provider itself rejected the model's output as invalid JSON (JSON mode)."""
+    kind = "json_failed"
 
 
 class AuthError(BadRequestError):
@@ -91,7 +103,9 @@ class AllModelsFailed(Exception):
         self.step = step
         self.errors = errors
         kinds = {getattr(e, "kind", "budget" if isinstance(e, BudgetExceeded) else "error") for _, e in errors}
-        if kinds and kinds <= {"budget"}:
+        if "quota_exhausted" in kinds and kinds <= {"quota_exhausted", "rate_limited", "unavailable", "circuit_open"}:
+            self.kind = "quota_exhausted"
+        elif kinds and kinds <= {"budget"}:
             self.kind = "budget_exceeded"
         elif kinds and kinds <= {"rate_limited", "unavailable", "circuit_open"}:
             self.kind = "rate_limited" if "rate_limited" in kinds else "upstream_unavailable"

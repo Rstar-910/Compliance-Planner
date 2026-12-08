@@ -33,6 +33,7 @@ class RateLimiter:
         self._day: deque[_Event] = deque()   # same event objects, 24 h window
         self._lock = asyncio.Lock()
         self._paused_until = 0.0
+        self.pause_reason = ""
 
     def _prune(self, now: float) -> None:
         while self._events and now - self._events[0].t >= self.window_s:
@@ -96,9 +97,18 @@ class RateLimiter:
     def reconcile(self, ev: _Event, actual_tokens: int) -> None:
         ev.tokens = actual_tokens
 
-    def pause(self, seconds: float) -> None:
+    def pause(self, seconds: float, reason: str = "") -> None:
         """Provider said 429: stop sending to this model for `seconds`."""
-        self._paused_until = max(self._paused_until, self._clock() + seconds)
+        until = self._clock() + seconds
+        if until >= self._paused_until:
+            self._paused_until, self.pause_reason = until, reason
+
+    def daily_blocked(self, tokens: int) -> bool:
+        """True if the model is out of its daily quota (provider said so, or our own tokens_per_day)."""
+        now = self._clock()
+        if now < self._paused_until and self.pause_reason == "daily":
+            return True
+        return self.tpd is not None and self.day_remaining() < tokens
 
     # -- introspection for tests / metrics
     def window_usage(self) -> tuple[int, int]:

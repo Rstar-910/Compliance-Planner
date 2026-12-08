@@ -109,3 +109,22 @@ async def test_skips_candidates_that_would_exceed_daily_token_quota():
     await search.run(SCENARIOS)
     assert any(t.status == "skipped_quota" and "mid" in t.note for t in search.trials)
     assert all("mid" not in t.combo.values() for t in search.trials if t.status in ("passed", "promoted"))
+
+
+async def test_daily_quota_stop_is_resumable_not_a_failure():
+    class Quota(Exception):
+        pass
+
+    class QuotaEval(FakeEval):
+        async def __call__(self, combo, subset):
+            if len(self.calls) >= 1:   # reference completes, then the quota runs out
+                self.calls.append((dict(combo), len(subset)))
+                raise Quota("daily quota")
+            return await super().__call__(combo, subset)
+
+    fe = QuotaEval()
+    search = ModelSearch(MODELS, STEPS, {"verify"}, fe, spent=lambda: 0, budget_usd=100, min_quality=0.85,
+                         stop_exceptions=(BudgetExceeded, Quota))
+    res = await search.run(SCENARIOS)
+    assert res.interrupted == "quota_exhausted"
+    assert search.trials[-1].status == "quota_exhausted" and res.selected == {s: "big" for s in STEPS}

@@ -17,6 +17,8 @@ from app.llm.types import (
     AuthError,
     BadRequestError,
     ChatRequest,
+    DailyQuotaExceeded,
+    JSONGenerationError,
     LLMTimeout,
     ModelUnavailable,
     ProviderError,
@@ -46,11 +48,16 @@ def _raise_for_status(resp: httpx.Response, model_id: str) -> None:
     body = resp.text[:300]
     s = resp.status_code
     if s == 429:
+        low = resp.text.lower()
+        if any(k in low for k in ("per day", "(tpd)", "(rpd)", "perday", "daily")):
+            raise DailyQuotaExceeded(f"{model_id}: daily quota exhausted: {body}", retry_after=_retry_after(resp))
         raise RateLimitError(f"{model_id}: 429 {body}", retry_after=_retry_after(resp))
     if s in (401, 403):
         raise AuthError(f"{model_id}: {s} {body}")
     if s in (408, 409, 425) or s >= 500:  # 529 = Anthropic overloaded
         raise ProviderError(f"{model_id}: {s} {body}", status=s)
+    if s == 400 and ("failed to generate json" in resp.text.lower() or "json_validate_failed" in resp.text):
+        raise JSONGenerationError(f"{model_id}: provider rejected output as invalid JSON")
     raise BadRequestError(f"{model_id}: {s} {body}")
 
 
@@ -84,7 +91,15 @@ async def call_openai(client: httpx.AsyncClient, cfg: ModelConfig, req: ChatRequ
     if req.json_mode and cfg.json_mode:
         body["response_format"] = {"type": "json_object"}
     body.update(cfg.extra_body)
-    data = await _post(client, cfg, url, headers, body)
+    try:
+        data = await _post(client, cfg, url, headers, body)
+    except JSONGenerationError:
+        if "response_format" not in body:
+            raise
+        # Provider-side JSON validation failed (seen on Groq): ask again without JSON mode and let
+        # our own parser/repair handle the output.
+        body.pop("response_format")
+        data = await _post(client, cfg, url, headers, body)
     try:
         msg = data["choices"][0]["message"]
     except (KeyError, IndexError, TypeError) as e:

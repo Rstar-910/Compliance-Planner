@@ -39,7 +39,8 @@ models:
     price_per_million_tokens: {input: 0.05, output: 0.08}
     limits: {requests_per_minute: 30, tokens_per_minute: 6000}
     # optional: timeout_s, max_output_tokens, json_mode, max_tokens_param, temperature,
-    #           extra_body (merged into the request), limits.max_concurrency
+    #           extra_body (merged into the request), limits.max_concurrency,
+    #           limits.tokens_per_day (free-tier daily caps: the router and optimizer stay under them)
 ```
 
 How models are handled:
@@ -62,9 +63,14 @@ docker compose run --rm api optimize --eval eval/scenarios.jsonl --min-quality 0
 ```
 
 Flags:
-- `--judge <model-id>`: which model grades answers. The default is the strongest available.
+- `--judge <model-id>`: which model grades answers. The default is the strongest available. If the measured model shares a daily quota with the judge, pick a different judge.
+- `--reference <model-id>`: model for the reference run. The default is the priciest healthy model.
+- `--exclude <ids...>`: leave models out of the search.
 - `--dev-size`: size of the first-stage screening set.
+- `--queue-wait`: how long to wait for a rate-limit slot. While measuring there are no fallbacks, so a combination is measured as itself.
 - `--no-cache`: disable the response cache.
+
+Before searching, every model gets a probe call (3 rounds, 20 s apart). Models that stay down are excluded and listed in the report, for example a provider returning 503 "high demand". Candidates that would cross a model's `limits.tokens_per_day` are skipped (`skipped_quota`).
 
 How the search works:
 1. It runs the strongest combination as a reference.
@@ -108,6 +114,19 @@ How each metric is measured, in [eval/scoring.py](eval/scoring.py):
 | cost per answer | The sum over the answer's model calls of tokens × configured price. Under the cache it's nominal cost, meaning what the calls would have cost. |
 | latency p50/p95 | Wall time per answer. Under the cache, the original latency of cached calls is added back. |
 | quality | 0.6·accuracy + 0.2·citation recall + 0.2·(1 − hallucination rate). The optimizer's `--min-quality` bar applies to this. |
+
+### Diagnosing quality
+
+```bash
+python -m eval.diagnose reports/eval.answers.jsonl        # where each missed key point was lost
+python -m eval.retrieval_bench reports/eval.answers.jsonl # gold-page recall of retrieval, no LLM calls
+python -m eval.judge_agreement reports/eval.answers.jsonl --judges groq-gpt-oss-20b gemini-flash-lite
+```
+
+`diagnose` attributes every missed key point to the first stage that lost it: retrieval (gold page
+not among the excerpts), generation (retrieved but unused), verifier (cited in the draft, removed),
+or judge/answer key (cited but judged not covered). `judge_agreement` grades the same answers with
+two judge models and reports per-point agreement.
 
 ## Pipeline
 

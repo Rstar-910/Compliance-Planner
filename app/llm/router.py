@@ -32,6 +32,7 @@ from app.llm.types import (
     ChatRequest,
     ChatResult,
     LLMError,
+    DailyQuotaExceeded,
     LLMTimeout,
     ModelUnavailable,
     RateLimitError,
@@ -180,6 +181,8 @@ class LLMRouter:
             sent = False
             try:
                 limiter = self.limiters[cfg.id]
+                if limiter.daily_blocked(est_in + max_out):
+                    raise DailyQuotaExceeded(f"{cfg.id}: daily token quota exhausted")
                 if limiter.estimated_wait(est_in + max_out) > self.policy.max_queue_wait_s:
                     # e.g. paused by a long Retry-After: fall back now instead of queueing.
                     raise QueueTimeout(f"{cfg.id}: rate-limited for longer than {self.policy.max_queue_wait_s}s")
@@ -223,8 +226,12 @@ class LLMRouter:
                 await self.ledger.commit(reservation, worst_case, est_in, 0, step, cfg.id + "(timeout)")
                 billed = True
                 last = e
-            except QueueTimeout:
-                raise  # don't retry the same saturated model; fall back now
+            except (QueueTimeout, DailyQuotaExceeded) as e:
+                if isinstance(e, DailyQuotaExceeded) and not sent:
+                    raise  # our own pre-check: nothing was sent
+                if isinstance(e, QueueTimeout):
+                    raise  # don't retry the same saturated model; fall back now
+                last = e
             except LLMError as e:
                 last = e
             finally:
@@ -233,6 +240,8 @@ class LLMRouter:
 
             self.breakers[cfg.id].failure()
             attempts.append(f"{cfg.id}:{last.kind}")
+            if isinstance(last, RateLimitError) and not last.retryable and last.retry_after:
+                self.limiters[cfg.id].pause(last.retry_after, "daily")   # daily cap: skip meanwhile
             if not last.retryable or attempt == self.policy.max_attempts - 1:
                 break
             delay = self.policy.backoff(attempt)

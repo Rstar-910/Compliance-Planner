@@ -20,6 +20,11 @@ from eval import scoring
 log = logging.getLogger("eval")
 
 
+class QuotaExhausted(Exception):
+    """A model ran out of its provider's DAILY quota mid-evaluation. Stop and resume later:
+    everything answered so far is in the response cache."""
+
+
 def load_scenarios(path: Path) -> list[dict]:
     return [json.loads(l) for l in open(path) if l.strip()]
 
@@ -100,7 +105,13 @@ async def run_one(rt: Runtime, scenario: dict, selection: dict[str, StepSelectio
         if e.scope == "total":
             raise   # the run's money is gone: stop the whole evaluation
         return ScenarioResult(scenario["id"], False, f"budget: {e}", cost_usd=sum(c.cost_usd for c in budget.calls))
-    except (AllModelsFailed, PipelineError) as e:
+    except AllModelsFailed as e:
+        if e.kind == "quota_exhausted":
+            raise QuotaExhausted(str(e)[:300]) from e
+        return ScenarioResult(scenario["id"], False, f"{type(e).__name__}: {str(e)[:200]}",
+                              cost_usd=sum(c.cost_usd for c in budget.calls),
+                              latency_ms=(time.perf_counter() - t0) * 1000)
+    except PipelineError as e:
         return ScenarioResult(scenario["id"], False, f"{type(e).__name__}: {str(e)[:200]}",
                               cost_usd=sum(c.cost_usd for c in budget.calls),
                               latency_ms=(time.perf_counter() - t0) * 1000)
@@ -123,12 +134,21 @@ async def evaluate(rt: Runtime, scenarios: list[dict], judge_chain: list[str],
                    selection: dict[str, StepSelection] | None = None, concurrency: int = 4,
                    per_answer_cap: float | None = None) -> EvalSummary:
     sem = asyncio.Semaphore(concurrency)
+    stop: list[BaseException] = []
 
     async def guarded(s):
         async with sem:
-            return await run_one(rt, s, selection, judge_chain, per_answer_cap)
+            if stop:
+                return None   # a daily quota or the money ran out: don't start new scenarios
+            try:
+                return await run_one(rt, s, selection, judge_chain, per_answer_cap)
+            except (QuotaExhausted, BudgetExceeded) as e:
+                stop.append(e)
+                return None
 
     results = await asyncio.gather(*[guarded(s) for s in scenarios])
+    if stop:
+        raise stop[0]
     return summarize(list(results))
 
 

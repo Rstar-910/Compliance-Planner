@@ -260,3 +260,39 @@ async def test_limiter_daily_cap_blocks_and_reports_remaining():
     assert lim.estimated_wait(50) > 0.2      # would exceed the daily cap -> router falls back
     await asyncio.sleep(0.31)
     assert lim.day_remaining() == 100
+
+
+async def test_daily_quota_429_is_detected_and_model_skipped_afterwards():
+    from app.llm.types import DailyQuotaExceeded
+
+    def handler(request):
+        return httpx.Response(429, headers={"retry-after": "2520"},
+                              text='{"error":{"message":"Rate limit reached on tokens per day (TPD)"}}')
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    with pytest.raises(DailyQuotaExceeded):
+        await call_openai(client, mk("a"), REQ)
+    r, fake = router([mk("a"), mk("b")], {"a": [DailyQuotaExceeded("tpd", retry_after=2520)], "b": ["ok"]})
+    await r.chat("s", ["a", "b"], REQ, RequestBudget(None))
+    await r.chat("s", ["a", "b"], REQ, RequestBudget(None))
+    assert fake.calls == ["a", "b", "b"]          # not retried, and skipped while its daily cap lasts
+    with pytest.raises(AllModelsFailed) as ei:
+        await r.chat("s", ["a"], REQ, RequestBudget(None))
+    assert ei.value.kind == "quota_exhausted"
+
+
+async def test_provider_json_rejection_retries_without_json_mode():
+    import json
+    bodies = []
+
+    def handler(request):
+        body = json.loads(request.read())
+        bodies.append(body)
+        if "response_format" in body:
+            return httpx.Response(400, text='{"error":{"message":"Failed to generate JSON.","code":"json_validate_failed"}}')
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"a": 1}'}}],
+                                         "usage": {"prompt_tokens": 3, "completion_tokens": 2}})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    assert await call_openai(client, mk("a"), REQ) == ('{"a": 1}', 3, 2)
+    assert len(bodies) == 2 and "response_format" not in bodies[1]
