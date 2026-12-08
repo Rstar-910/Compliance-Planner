@@ -1,0 +1,185 @@
+"""The Compliance Planner pipeline.
+
+  analyze (LLM)  ->  retrieve (no LLM)  ->  draft (LLM)  ->  verify (deterministic + optional LLM)
+
+Each LLM step gets its model chain (primary + fallbacks) from config/selected.yaml, which the
+optimizer writes. The special model id "skip" turns off an optional step (verify's LLM check).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+
+from app.config import StepSelection
+from app.ingest.index import Index
+from app.llm.budget import RequestBudget
+from app.llm.router import LLMRouter
+from app.llm.types import AllModelsFailed, BudgetExceeded, ChatRequest
+from app.pipeline import prompts
+from app.pipeline.verify import check_citations
+from app.retrieve import Retriever
+
+log = logging.getLogger("planner")
+
+SKIP = "skip"
+STEPS = ["analyze", "draft", "verify"]
+
+
+class PipelineError(Exception):
+    """Model output unusable even after a repair attempt."""
+
+
+def parse_json(text: str) -> dict:
+    t = text.strip()
+    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t)
+    try:
+        v = json.loads(t)
+        if isinstance(v, dict):
+            return v
+    except ValueError:
+        pass
+    # Models sometimes wrap JSON in prose or reasoning: take the outermost {...}.
+    start, end = t.find("{"), t.rfind("}")
+    if start != -1 and end > start:
+        v = json.loads(t[start:end + 1])
+        if isinstance(v, dict):
+            return v
+    raise ValueError("no JSON object found")
+
+
+class Planner:
+    def __init__(self, router: LLMRouter, index: Index, retriever: Retriever,
+                 selection: dict[str, StepSelection], pipeline_cfg: dict):
+        self.router = router
+        self.index = index
+        self.retriever = retriever
+        self.selection = selection
+        self.cfg = pipeline_cfg
+
+    def _max_tokens(self, step: str) -> int:
+        return int(self.cfg.get("steps", {}).get(step, {}).get("max_tokens", 2000))
+
+    async def _json_step(self, step: str, chain: list[str], system: str, user: str,
+                         budget: RequestBudget, models_used: list) -> dict:
+        req = ChatRequest(messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                          max_tokens=self._max_tokens(step), json_mode=True)
+        res = await self.router.chat(step, chain, req, budget)
+        models_used.append({"step": step, "model": res.model_id})
+        try:
+            return parse_json(res.text)
+        except ValueError:
+            log.warning("step=%s model=%s returned invalid JSON; repairing", step, res.model_id)
+        # One repair attempt on the same model that answered, then the rest of the chain.
+        repair = ChatRequest(messages=req.messages + [{"role": "assistant", "content": res.text[:6000]},
+                                                      {"role": "user", "content": prompts.JSON_REPAIR}],
+                             max_tokens=self._max_tokens(step), json_mode=True)
+        rest = [res.model_id] + [m for m in chain if m != res.model_id]
+        res2 = await self.router.chat(step, rest, repair, budget)
+        models_used.append({"step": step + ":repair", "model": res2.model_id})
+        try:
+            return parse_json(res2.text)
+        except ValueError as e:
+            raise PipelineError(f"step '{step}': model output was not valid JSON after repair") from e
+
+    async def plan(self, scenario: str, budget: RequestBudget,
+                   selection: dict[str, StepSelection] | None = None, trace: bool = False) -> dict:
+        t0 = time.perf_counter()
+        sel = selection or self.selection
+        models_used: list[dict] = []
+        stats = {"citations": 0, "bad_quotes": 0, "relabelled": 0, "dropped_items": 0, "llm_unsupported": 0}
+
+        # 1. analyze
+        try:
+            analysis = await self._json_step("analyze", sel["analyze"].chain, prompts.ANALYZE_SYSTEM,
+                                             prompts.analyze_user(scenario), budget, models_used)
+        except PipelineError:
+            analysis = {}
+        queries = [str(q) for q in (analysis.get("queries") or []) if q][:6]
+        queries += [str(i) for i in (analysis.get("issues") or [])][:3]
+
+        # 2. retrieve (CPU-bound embedding -> worker thread, keeps the event loop responsive)
+        retrieved = await asyncio.to_thread(self.retriever.search, [scenario] + queries)
+        excerpts, labels = prompts.format_excerpts(retrieved)
+
+        # 3. draft
+        draft = await self._json_step("draft", sel["draft"].chain, prompts.DRAFT_SYSTEM,
+                                      prompts.draft_user(scenario, analysis, excerpts), budget, models_used)
+        raw_draft = json.loads(json.dumps(draft))  # deep copy for evaluation of the unverified answer
+
+        plan_items = [i for i in (draft.get("plan") or []) if isinstance(i, dict)]
+        na_items = [i for i in (draft.get("not_allowed") or []) if isinstance(i, dict)]
+        open_q = [i for i in (draft.get("open_questions") or []) if isinstance(i, dict)]
+
+        # 4a. deterministic citation check
+        page_text = lambda d, p: self.index.pages.get((d, p), "")
+        plan_items = check_citations(plan_items, labels, page_text, stats)
+        na_items = check_citations(na_items, labels, page_text, stats)
+
+        # 4b. LLM support check (optional step)
+        verify_status = "skipped"
+        if sel["verify"].model != SKIP and (plan_items or na_items):
+            try:
+                plan_items, na_items = await self._llm_verify(plan_items, na_items, sel["verify"].chain,
+                                                              budget, models_used, stats)
+                verify_status = "done"
+            except BudgetExceeded:
+                verify_status = "skipped_budget"   # answer is already paid for; return it, flagged
+            except (AllModelsFailed, PipelineError) as e:
+                log.warning("verify step unavailable: %s", e)
+                verify_status = "unavailable"
+
+        result = {
+            "plan": [{"step": str(i.get("step", "")), "why": str(i.get("why", "")), "citations": i["citations"]}
+                     for i in plan_items],
+            "not_allowed": [{"what": str(i.get("what", "")), "alternative": str(i.get("alternative", "")),
+                             "citations": i["citations"]} for i in na_items],
+            "open_questions": [{"question": str(i.get("question", "")), "why_unclear": str(i.get("why_unclear", ""))}
+                               for i in open_q if i.get("question")],
+            "usage": {
+                "cost_usd": round(budget.spent_usd, 6),
+                "input_tokens": budget.input_tokens,
+                "output_tokens": budget.output_tokens,
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                "models": models_used,
+                "verification": {"llm_check": verify_status,
+                                 **{k: v for k, v in stats.items() if k != "dropped"}},
+            },
+        }
+        if trace:
+            result["_trace"] = {
+                "analysis": analysis,
+                "retrieved": [{"label": f"C{n}", "id": r.chunk.id, "doc": r.chunk.doc, "page": r.chunk.page}
+                              for n, r in enumerate(retrieved, 1)],
+                "raw_draft": raw_draft,
+                "labels": {k: {"doc": r.chunk.doc, "page": r.chunk.page} for k, r in labels.items()},
+                "nominal_cost_usd": sum(c.cost_usd for c in budget.calls),
+                "dropped": stats.get("dropped", []),
+            }
+        return result
+
+    async def _llm_verify(self, plan_items, na_items, chain, budget, models_used, stats):
+        claims = []
+        for prefix, items, key in (("P", plan_items, "step"), ("N", na_items, "what")):
+            for n, it in enumerate(items, 1):
+                text = f"{it.get(key, '')}. {it.get('why', '') or ('Forbidden; alternative: ' + str(it.get('alternative', '')))}"
+                claims.append({"id": f"{prefix}{n}", "claim": text[:600],
+                               "quotes": [c["quote"] for c in it["citations"]]})
+        out = await self._json_step("verify", chain, prompts.VERIFY_SYSTEM, prompts.verify_user(claims),
+                                    budget, models_used)
+        verdicts = {str(r.get("id")): bool(r.get("supported", True))
+                    for r in out.get("results", []) if isinstance(r, dict)}
+
+        def keep(prefix, items):
+            kept = []
+            for n, it in enumerate(items, 1):
+                if verdicts.get(f"{prefix}{n}", True):
+                    kept.append(it)
+                else:
+                    stats["llm_unsupported"] += 1
+                    stats.setdefault("dropped", []).append(it.get("step") or it.get("what"))
+            return kept
+
+        return keep("P", plan_items), keep("N", na_items)

@@ -1,0 +1,101 @@
+"""Deterministic citation checking.
+
+The model cites a chunk label and a quote. We never trust the model for document names or page
+numbers: those come from the chunk. The quote must actually appear on the cited page (fuzzy match
+tolerates PDF whitespace/hyphenation noise). Matching quotes are replaced with the exact source text;
+quotes that cannot be found are dropped, and an item left without any valid citation is removed.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+
+from rapidfuzz import fuzz
+
+QUOTE_THRESHOLD = 90.0
+_TRANS = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-",
+                        "—": "-", " ": " ", "": " ", "•": " "})
+
+
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKC", s or "").translate(_TRANS).lower()
+    s = re.sub(r"-\s+", "-", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _display(s: str) -> str:
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def find_quote(quote: str, text: str, threshold: float = QUOTE_THRESHOLD) -> str | None:
+    """Return the exact source span matching `quote` in `text`, or None."""
+    q, t = norm(quote), norm(text)
+    if len(q) < 12:
+        return None
+    if q in t:
+        return _exact_span(text, q) or _display(quote)
+    al = fuzz.partial_ratio_alignment(q, t, score_cutoff=threshold)
+    if al is None:
+        return None
+    return _exact_span(text, t[al.dest_start:al.dest_end]) or _display(quote)
+
+
+def _exact_span(original: str, normalized_span: str) -> str | None:
+    """Map a span found in normalized text back to the original text (best effort)."""
+    words = normalized_span.split()
+    if not words:
+        return None
+    # Build a regex that matches the words separated by any whitespace/hyphen noise.
+    pattern = r"[\s\-]*".join(re.escape(w) for w in words)
+    m = re.search(pattern, unicodedata.normalize("NFKC", original).translate(_TRANS), flags=re.I)
+    return _display(m.group(0)) if m else _display(normalized_span)
+
+
+def parse_label(label: str) -> list[str]:
+    return re.findall(r"C\d+", label or "")
+
+
+def check_citations(items: list[dict], labels: dict, page_text, stats: dict) -> list[dict]:
+    """Validate the citations of plan / not_allowed items in place.
+
+    labels: "C3" -> Retrieved; page_text(doc, page) -> full page text.
+    Returns the items that still have at least one valid citation; each citation becomes
+    {"document", "page", "quote"} with the quote snapped to the source text.
+    """
+    kept = []
+    for item in items:
+        valid = []
+        for cit in item.get("citations") or []:
+            stats["citations"] += 1
+            quote = (cit.get("quote") or "").strip().strip('"').strip("“”")
+            found = None
+            for lab in parse_label(str(cit.get("chunk", ""))):
+                r = labels.get(lab)
+                if r is None:
+                    continue
+                span = find_quote(quote, r.chunk.text) or find_quote(quote, page_text(r.chunk.doc, r.chunk.page))
+                if span:
+                    found = (r, span)
+                    break
+            if found is None:
+                # The model may have cited the wrong label: search every retrieved excerpt.
+                for r in labels.values():
+                    span = find_quote(quote, r.chunk.text)
+                    if span:
+                        found = (r, span)
+                        stats["relabelled"] += 1
+                        break
+            if found is None:
+                stats["bad_quotes"] += 1
+                continue
+            r, span = found
+            c = {"document": r.chunk.doc, "page": r.chunk.page, "quote": span}
+            if c not in valid:
+                valid.append(c)
+        if valid:
+            item["citations"] = valid
+            kept.append(item)
+        else:
+            stats["dropped_items"] += 1
+            stats.setdefault("dropped", []).append(item.get("step") or item.get("what"))
+    return kept

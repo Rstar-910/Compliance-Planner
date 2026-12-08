@@ -176,13 +176,18 @@ class LLMRouter:
             worst_case = cfg.cost(est_in, max_out)
             reservation = await self.ledger.reserve(worst_case, budget)  # may raise BudgetExceeded
             billed = False
+            sent = False
             try:
                 limiter = self.limiters[cfg.id]
+                if limiter.estimated_wait(est_in + max_out) > self.policy.max_queue_wait_s:
+                    # e.g. paused by a long Retry-After: fall back now instead of queueing.
+                    raise QueueTimeout(f"{cfg.id}: rate-limited for longer than {self.policy.max_queue_wait_s}s")
                 try:
                     ev = await asyncio.wait_for(limiter.acquire(est_in + max_out), self.policy.max_queue_wait_s)
                 except asyncio.TimeoutError:
                     raise QueueTimeout(f"{cfg.id}: no rate-limit slot within {self.policy.max_queue_wait_s}s")
                 t0 = time.perf_counter()
+                sent = True
                 try:
                     sem = self.sems.get(cfg.id)
                     if sem:
@@ -205,6 +210,13 @@ class LLMRouter:
                     self.cache.put(ResponseCache.key(cfg, req),
                                    {"text": text, "in": in_tok, "out": out_tok, "ms": latency_ms})
                 return ChatResult(text, in_tok, out_tok, cfg.id, cost, latency_ms)
+            except asyncio.CancelledError:
+                # Request cancelled (e.g. request timeout) while a call was in flight: the provider
+                # may still bill it, so charge the reservation rather than release it.
+                if sent and not billed:
+                    await self.ledger.commit(reservation, worst_case, est_in, 0, step, cfg.id + "(cancelled)")
+                    billed = True
+                raise
             except LLMTimeout as e:
                 # The provider may still bill a call we gave up on: charge the reservation.
                 await self.ledger.commit(reservation, worst_case, est_in, 0, step, cfg.id + "(timeout)")

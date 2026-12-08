@@ -1,0 +1,15 @@
+# Pipeline steps. Each LLM step is a "slot" the optimizer fills with a model (config/selected.yaml).
+steps:
+  analyze:
+    max_tokens: 700
+  draft:
+    max_tokens: 3000
+  verify:
+    max_tokens: 1200
+    optional: true        # the optimizer may set it to "skip" if quality holds without it
+
+retrieval:
+  max_chunks: 14          # excerpts shown to the drafting model
+  top_per_query: 30       # candidates per query per retriever before fusion
+  per_page: 2             # at most this many chunks from one page
+  superseded_weight: 0.5  # score multiplier for documents marked superseded

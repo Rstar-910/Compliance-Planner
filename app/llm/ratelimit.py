@@ -65,6 +65,10 @@ class RateLimiter:
                     return ev
                 await asyncio.sleep(min(wait, 5.0) + 0.001)
 
+    def estimated_wait(self, tokens: int) -> float:
+        """Lower bound on how long a new caller would wait (ignores callers already queued)."""
+        return max(0.0, self._wait_time(self._clock(), tokens))
+
     def reconcile(self, ev: _Event, actual_tokens: int) -> None:
         ev.tokens = actual_tokens
 

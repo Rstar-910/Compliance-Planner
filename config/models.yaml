@@ -1,0 +1,83 @@
+# Model registry. Add, remove or swap models here - no code change needed.
+# Any OpenAI-compatible Chat Completions endpoint (api: openai) or the Anthropic Messages API
+# (api: anthropic) works. A model whose api_key_env is unset is skipped (not an error).
+# ${VAR:-default} is expanded from the environment.
+#
+# Required per model: id, api, base_url, api_key_env, model, price_per_million_tokens, limits.
+# Optional: timeout_s (60), max_output_tokens (4096), json_mode (true: send response_format=json_object),
+#           max_tokens_param ("max_tokens"), temperature (0), extra_body ({}), limits.max_concurrency.
+#
+# Prices are list prices in USD per million tokens (check your provider's pricing page) - they drive
+# cost accounting, budget caps and the optimizer even when you develop on a free tier.
+
+models:
+  # ---- Groq (OpenAI-compatible, free tier available) -------------------------------------
+  - id: groq-llama-8b
+    api: openai
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: llama-3.1-8b-instant
+    price_per_million_tokens: {input: 0.05, output: 0.08}
+    limits: {requests_per_minute: 30, tokens_per_minute: 6000}
+
+  - id: groq-gpt-oss-20b
+    api: openai
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: openai/gpt-oss-20b
+    price_per_million_tokens: {input: 0.075, output: 0.30}
+    limits: {requests_per_minute: 30, tokens_per_minute: 8000}
+    extra_body: {reasoning_effort: low}
+
+  - id: groq-llama-70b
+    api: openai
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: llama-3.3-70b-versatile
+    price_per_million_tokens: {input: 0.59, output: 0.79}
+    limits: {requests_per_minute: 30, tokens_per_minute: 12000}
+
+  # ---- Google Gemini (OpenAI-compatible endpoint, free tier available) -------------------
+  - id: gemini-flash-lite
+    api: openai
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai
+    api_key_env: GEMINI_API_KEY
+    model: gemini-2.5-flash-lite
+    price_per_million_tokens: {input: 0.10, output: 0.40}
+    limits: {requests_per_minute: 15, tokens_per_minute: 250000}
+
+  - id: gemini-flash
+    api: openai
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai
+    api_key_env: GEMINI_API_KEY
+    model: gemini-2.5-flash
+    price_per_million_tokens: {input: 0.30, output: 2.50}
+    limits: {requests_per_minute: 10, tokens_per_minute: 250000}
+    extra_body: {reasoning_effort: low}
+
+  # ---- Anthropic (Messages API) -----------------------------------------------------------
+  - id: claude-haiku
+    api: anthropic
+    base_url: https://api.anthropic.com
+    api_key_env: ANTHROPIC_API_KEY
+    model: ${ANTHROPIC_SMALL_MODEL:-claude-haiku-4-5}
+    price_per_million_tokens: {input: 1.00, output: 5.00}
+    limits: {requests_per_minute: 50, tokens_per_minute: 50000}
+
+  - id: claude-sonnet
+    api: anthropic
+    base_url: https://api.anthropic.com
+    api_key_env: ANTHROPIC_API_KEY
+    model: ${ANTHROPIC_LARGE_MODEL:-claude-sonnet-4-5}
+    price_per_million_tokens: {input: 3.00, output: 15.00}
+    limits: {requests_per_minute: 50, tokens_per_minute: 30000}
+
+  # ---- Local model via Ollama (OpenAI-compatible, no key). Uncomment to use. --------------
+  # - id: local-qwen
+  #   api: openai
+  #   base_url: ${OLLAMA_BASE_URL:-http://localhost:11434/v1}
+  #   api_key_env: null
+  #   model: qwen3:8b
+  #   price_per_million_tokens: {input: 0.0, output: 0.0}
+  #   limits: {requests_per_minute: 60, tokens_per_minute: 1000000, max_concurrency: 2}
+  #   timeout_s: 180

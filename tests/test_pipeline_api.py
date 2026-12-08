@@ -1,0 +1,154 @@
+import asyncio
+from pathlib import Path
+
+import httpx
+import pytest
+
+from app.config import load_settings
+from app.llm.budget import BudgetLedger, RequestBudget
+from app.pipeline.planner import parse_json
+from app.pipeline.verify import find_quote
+from app.runtime import build_runtime
+from tests.fake_llm import FakeLLM
+
+ROOT = Path(__file__).resolve().parent.parent
+pytestmark = pytest.mark.skipif(not (ROOT / "data/index/chunks.jsonl").exists(),
+                                reason="index not built (run `ingest`)")
+
+SCENARIO = "A stockbroker wants to let its retail clients run their own Python strategies through its trading API."
+
+
+@pytest.fixture(scope="module")
+def index():
+    from app.ingest.index import Index
+    return Index(ROOT / "data/index", ROOT / "documents")
+
+
+@pytest.fixture
+def models_yaml(tmp_path):
+    p = tmp_path / "models.yaml"
+    p.write_text("""
+models:
+  - {id: big, api: openai, base_url: http://x/v1, model: big, price_per_million_tokens: {input: 3, output: 15},
+     limits: {requests_per_minute: 1000, tokens_per_minute: 10000000}}
+  - {id: small, api: openai, base_url: http://x/v1, model: small, price_per_million_tokens: {input: 0.1, output: 0.4},
+     limits: {requests_per_minute: 1000, tokens_per_minute: 10000000}}
+  - {id: down-rl, api: openai, base_url: http://x/v1, model: d, price_per_million_tokens: {input: 5, output: 20},
+     limits: {requests_per_minute: 1000, tokens_per_minute: 10000000}}
+""")
+    return p
+
+
+def runtime(index, models_yaml, tmp_path, fake, total=10.0, per_request=1.0):
+    s = load_settings().model_copy(update={"selected_path": tmp_path / "none.yaml",
+                                           "max_cost_per_request_usd": per_request})
+    return build_runtime(s, ledger=BudgetLedger(total), index=index, models_path=models_yaml, call=fake)
+
+
+# ---------------------------------------------------------------- unit pieces
+def test_parse_json_tolerates_fences_and_prose():
+    assert parse_json('```json\n{"a": 1}\n```') == {"a": 1}
+    assert parse_json('Here you go: {"a": {"b": 2}} hope it helps') == {"a": {"b": 2}}
+    with pytest.raises(ValueError):
+        parse_json("no json here")
+
+
+def test_find_quote_snaps_noisy_quote():
+    page = "8.1.12. Algo orders with order type as Market\nOrder are not permitted. \n8.2 Additional"
+    assert find_quote("Algo orders with order type as Market Order are not permitted", page) \
+        == "Algo orders with order type as Market Order are not permitted"
+    assert find_quote("Algo orders with order type as market orders are not permited", page)  # fuzzy
+    assert find_quote("Brokers must paint offices purple every quarter", page) is None
+
+
+# ---------------------------------------------------------------- pipeline
+async def test_pipeline_drops_hallucinated_citation(index, models_yaml, tmp_path):
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM(hallucinate=True))
+    out = await rt.planner.plan(SCENARIO, RequestBudget(cap_usd=1.0), trace=True)
+    steps = [p["step"] for p in out["plan"]]
+    assert "Invented rule" not in steps and len(steps) == 2
+    for item in out["plan"] + out["not_allowed"]:
+        for c in item["citations"]:
+            page = index.pages[(c["document"], c["page"])]
+            assert find_quote(c["quote"], page), c  # every quote really is on the cited page
+    assert out["usage"]["verification"]["bad_quotes"] == 1
+    assert out["usage"]["cost_usd"] > 0 and out["usage"]["input_tokens"] > 0
+    assert [m["step"] for m in out["usage"]["models"]] == ["analyze", "draft", "verify"]
+
+
+async def test_pipeline_llm_verify_removes_unsupported(index, models_yaml, tmp_path):
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM(verify_rejects={"P2"}))
+    out = await rt.planner.plan(SCENARIO, RequestBudget(cap_usd=1.0))
+    assert [p["step"] for p in out["plan"]] == ["Register the algo with the exchange"]
+    assert out["usage"]["verification"]["llm_unsupported"] == 1
+
+
+async def test_pipeline_repairs_invalid_json(index, models_yaml, tmp_path):
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM(bad_json_once=True))
+    out = await rt.planner.plan(SCENARIO, RequestBudget(cap_usd=1.0))
+    assert out["plan"] and any(m["step"] == "draft:repair" for m in out["usage"]["models"])
+
+
+# ---------------------------------------------------------------- API
+async def call_api(rt, body):
+    from app.api import create_app
+    app = create_app(rt)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+            if isinstance(body, list):
+                return await asyncio.gather(*[c.post("/v1/plan", json=b) for b in body])
+            return await c.post("/v1/plan", json=body)
+
+
+async def test_api_ok_and_schema(index, models_yaml, tmp_path):
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM())
+    r = await call_api(rt, {"scenario": SCENARIO})
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {"plan", "not_allowed", "open_questions", "usage"}
+    c = body["plan"][0]["citations"][0]
+    assert set(c) == {"document", "page", "quote"} and c["document"].endswith((".pdf", ".docx"))
+
+
+async def test_api_validation_error(index, models_yaml, tmp_path):
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM())
+    r = await call_api(rt, {"scenario": "short"})
+    assert r.status_code == 400 and r.json()["error"]["type"] == "invalid_request"
+
+
+async def test_api_budget_exceeded(index, models_yaml, tmp_path):
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM())
+    r = await call_api(rt, {"scenario": SCENARIO, "max_cost_usd": 0.000001})
+    assert r.status_code == 402 and r.json()["error"]["type"] == "budget_exceeded"
+
+
+async def test_api_falls_back_when_primary_is_down(index, models_yaml, tmp_path):
+    fake = FakeLLM(fail_models={"down-rl"})
+    rt = runtime(index, models_yaml, tmp_path, fake)
+    r = await call_api(rt, {"scenario": SCENARIO})
+    assert r.status_code == 200  # down-rl is first (priciest) in the default chain, 'big' answers
+    assert {m["model"] for m in r.json()["usage"]["models"]} == {"big"}
+
+
+async def test_api_all_down_is_clean_error(index, models_yaml, tmp_path):
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM(fail_models={"down-rl", "big", "small"}))
+    r = await call_api(rt, {"scenario": SCENARIO})
+    assert r.status_code in (429, 503) and "error" in r.json()
+
+
+async def test_api_30_parallel_totals_exact(index, models_yaml, tmp_path):
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM(latency=0.02), total=100.0)
+    rs = await call_api(rt, [{"scenario": SCENARIO}] * 30)
+    assert all(r.status_code == 200 for r in rs)
+    assert rt.ledger.spent_usd == pytest.approx(sum(r.json()["usage"]["cost_usd"] for r in rs), abs=1e-5)
+    assert rt.ledger.input_tokens == sum(r.json()["usage"]["input_tokens"] for r in rs)
+    assert rt.ledger.output_tokens == sum(r.json()["usage"]["output_tokens"] for r in rs)
+
+
+async def test_api_30_parallel_global_cap_never_exceeded(index, models_yaml, tmp_path):
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM(latency=0.02), total=0.3)
+    rs = await call_api(rt, [{"scenario": SCENARIO}] * 30)
+    codes = {r.status_code for r in rs}
+    assert codes <= {200, 402} and 402 in codes
+    assert rt.ledger.spent_usd <= 0.3 + 1e-9
+    assert rt.ledger.reserved_usd == pytest.approx(0, abs=1e-9)

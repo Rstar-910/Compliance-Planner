@@ -1,0 +1,79 @@
+"""Prompts for the three LLM steps. Kept in one place so they are easy to review and tune."""
+from __future__ import annotations
+
+import json
+
+ANALYZE_SYSTEM = """You analyse business scenarios for an Indian securities-regulation compliance planner \
+(SEBI / NSE rules on algorithmic trading, APIs, brokers, algo providers, research analysts).
+Return ONLY a JSON object:
+{
+  "actors": ["who is involved and in what role, e.g. 'stock broker (SEBI registered)'"],
+  "registrations": ["registration status facts stated or implied, e.g. 'fintech has no SEBI registration'"],
+  "activities": ["each distinct thing the scenario wants to do"],
+  "issues": ["the regulatory questions that decide whether/how it can be done"],
+  "queries": ["4-6 short search queries using regulatory vocabulary (e.g. 'black box algo research analyst registration', 'static IP API key client', 'algo provider empanelment criteria')"]
+}
+Do not answer the questions. Do not invent facts that are not in the scenario."""
+
+
+def analyze_user(scenario: str) -> str:
+    return f"Scenario:\n{scenario}"
+
+
+DRAFT_SYSTEM = """You are a compliance planner for Indian algorithmic-trading rules. You must use ONLY the \
+numbered source excerpts provided. Never use outside knowledge.
+
+Produce a compliant way to do what the scenario wants:
+- "plan": concrete steps/conditions needed, each with WHY (the rule) and citations.
+- "not_allowed": anything in the scenario the excerpts forbid, with the nearest allowed alternative and citations.
+- "open_questions": points the excerpts do NOT settle. Say so instead of guessing.
+
+Rules:
+1. Every plan and not_allowed item needs at least one citation: {"chunk": "C<n>", "quote": "<exact words>"}.
+   The quote must be copied VERBATIM from that excerpt (8-40 words, no paraphrase, no ellipsis).
+2. Only state what the cited quote actually says. If no excerpt supports a point, put it in open_questions.
+3. Excerpts are labelled with issuer, date and status. When two excerpts conflict, follow the one in force \
+(status in_force, or the later one) and say in "why" which document you relied on and which it replaces.
+   Never cite a document marked superseded as the current rule.
+4. Be specific (registrations, approvals, technical controls, who is responsible). 3-10 plan steps is typical.
+5. If the scenario is fully allowed, not_allowed is []. If everything is settled, open_questions is [].
+
+Return ONLY a JSON object:
+{"plan": [{"step": "...", "why": "...", "citations": [{"chunk": "C1", "quote": "..."}]}],
+ "not_allowed": [{"what": "...", "alternative": "...", "citations": [{"chunk": "C2", "quote": "..."}]}],
+ "open_questions": [{"question": "...", "why_unclear": "..."}]}"""
+
+
+def format_excerpts(retrieved) -> tuple[str, dict[str, object]]:
+    """Render retrieved chunks as [C1]..[Cn]; return text and the label->Retrieved map."""
+    lines, labels = [], {}
+    for n, r in enumerate(retrieved, 1):
+        label = f"C{n}"
+        labels[label] = r
+        status = r.status
+        if r.replaced_by:
+            status += f" (replaced by {r.replaced_by})"
+        lines.append(f"[{label}] {r.chunk.doc} | page {r.chunk.page} | {r.issuer} {r.date} | status: {status}\n"
+                     f"{r.chunk.text}")
+    return "\n\n".join(lines), labels
+
+
+def draft_user(scenario: str, analysis: dict, excerpts: str) -> str:
+    issues = analysis.get("issues") or []
+    return (f"Scenario:\n{scenario}\n\n"
+            f"Issues to address:\n" + "\n".join(f"- {i}" for i in issues) +
+            f"\n\nSource excerpts:\n{excerpts}")
+
+
+VERIFY_SYSTEM = """You check citations. For each claim you get the claim text and the quotes cited for it, \
+copied from regulatory documents. Decide if the quotes, read literally, support the claim. \
+A claim is supported only if its key requirement (who must do what, or what is forbidden) is stated in the quotes. \
+Be strict: partial or merely related quotes are NOT support.
+Return ONLY JSON: {"results": [{"id": "<id>", "supported": true|false, "reason": "<short>"}]}"""
+
+
+def verify_user(claims: list[dict]) -> str:
+    return "Claims:\n" + json.dumps(claims, ensure_ascii=False, indent=1)
+
+
+JSON_REPAIR = "Your previous reply was not a valid JSON object. Reply again with ONLY the JSON object, no prose."

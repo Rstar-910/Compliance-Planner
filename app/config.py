@@ -141,10 +141,15 @@ def load_selection(path: Path, models: dict[str, ModelConfig], steps: list[str])
     """Per-step model chains. Falls back to config order when optimize hasn't run yet,
     and drops ids that are no longer in models.yaml so a changed model set never crashes."""
     raw = load_yaml(path).get("steps", {}) if path.exists() else {}
-    default_chain = list(models)
+    # Before optimize has run: quality-first (priciest model first, as a proxy for capability).
+    default_chain = sorted(models, key=lambda m: -(models[m].price_per_million_tokens.output
+                                                   + models[m].price_per_million_tokens.input))
     out: dict[str, StepSelection] = {}
     for step in steps:
         sel = raw.get(step)
+        if sel and sel.get("model") == "skip":  # optional step turned off by the optimizer
+            out[step] = StepSelection(model="skip")
+            continue
         chain = []
         if sel:
             chain = [m for m in [sel.get("model"), *sel.get("fallbacks", [])] if m in models]

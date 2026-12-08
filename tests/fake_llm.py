@@ -1,0 +1,58 @@
+"""A scripted fake provider for tests: answers each pipeline step deterministically and can
+inject a hallucinated citation, invalid JSON, or provider failures."""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+
+from app.llm.types import ProviderError, RateLimitError
+
+
+class FakeLLM:
+    def __init__(self, hallucinate=False, bad_json_once=False, fail_models=(), latency=0.0,
+                 verify_rejects=()):
+        self.hallucinate = hallucinate
+        self.bad_json_once = bad_json_once
+        self.fail_models = set(fail_models)
+        self.latency = latency
+        self.verify_rejects = set(verify_rejects)
+        self.calls: list[tuple[str, str]] = []
+
+    async def __call__(self, http, cfg, req):
+        system = req.messages[0]["content"]
+        user = req.messages[-1]["content"]
+        step = "analyze" if "analyse business scenarios" in system else \
+            "verify" if "You check citations" in system else "draft"
+        self.calls.append((cfg.id, step))
+        if self.latency:
+            await asyncio.sleep(self.latency)
+        if cfg.id in self.fail_models:
+            raise RateLimitError("429", retry_after=60) if "rl" in cfg.id else ProviderError("500", 500)
+        if self.bad_json_once and step == "draft":
+            self.bad_json_once = False
+            return "Sure! Here is the plan: (not json)", 500, 20
+        if step == "analyze":
+            out = {"actors": ["broker"], "issues": ["API access for retail clients"],
+                   "queries": ["static IP API key client", "algo registration exchange"]}
+        elif step == "verify":
+            claims = json.loads(user.split("Claims:\n", 1)[1])
+            out = {"results": [{"id": c["id"], "supported": c["id"] not in self.verify_rejects, "reason": "x"}
+                               for c in claims]}
+        else:
+            # Quote the first 12 words of excerpts C1 and C2 verbatim.
+            blocks = re.findall(r"\[(C\d+)\][^\n]*\n(.+)", "\n".join(m["content"] for m in req.messages))
+            cits = []
+            for label, text in blocks[:2]:
+                cits.append({"chunk": label, "quote": " ".join(text.split()[:12])})
+            plan = [{"step": "Register the algo with the exchange", "why": "rule", "citations": [cits[0]]},
+                    {"step": "Whitelist a static IP", "why": "rule", "citations": [cits[1]]}]
+            if self.hallucinate:
+                plan.append({"step": "Invented rule", "why": "made up",
+                             "citations": [{"chunk": "C1", "quote": "brokers must paint their offices purple every quarter"}]})
+            out = {"plan": plan,
+                   "not_allowed": [{"what": "Shared API key", "alternative": "per-client keys",
+                                    "citations": [cits[0]]}],
+                   "open_questions": [{"question": "Q?", "why_unclear": "not covered"}]}
+        text = json.dumps(out)
+        return text, 400 + len(user) // 4, len(text) // 4
