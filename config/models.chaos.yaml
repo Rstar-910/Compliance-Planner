@@ -1,0 +1,40 @@
+# Models served by scripts/fake_llm_server.py, for load/chaos tests. Use with:
+#   MODELS_CONFIG=config/models.chaos.yaml SELECTED_CONFIG=config/selected.chaos.yaml
+# The suffix decides the fault: -limited (server-side 429 beyond 30 rpm), -flaky (30% 500s),
+# -slow (20% hang -> timeout), -down (always 503). Limits below are what WE promise to respect.
+models:
+  - id: fake-down
+    api: openai
+    base_url: ${FAKE_LLM_URL:-http://localhost:9000/v1}
+    api_key_env: null
+    model: big-down
+    price_per_million_tokens: {input: 5.0, output: 20.0}
+    limits: {requests_per_minute: 600, tokens_per_minute: 10000000}
+    timeout_s: 5
+
+  - id: fake-limited
+    api: openai
+    base_url: ${FAKE_LLM_URL:-http://localhost:9000/v1}
+    api_key_env: null
+    model: big-limited
+    price_per_million_tokens: {input: 3.0, output: 15.0}
+    limits: {requests_per_minute: 25, tokens_per_minute: 10000000}   # below the server's 30 rpm
+    timeout_s: 10
+
+  - id: fake-flaky
+    api: openai
+    base_url: ${FAKE_LLM_URL:-http://localhost:9000/v1}
+    api_key_env: null
+    model: mid-flaky
+    price_per_million_tokens: {input: 1.0, output: 4.0}
+    limits: {requests_per_minute: 600, tokens_per_minute: 10000000}
+    timeout_s: 10
+
+  - id: fake-slow
+    api: openai
+    base_url: ${FAKE_LLM_URL:-http://localhost:9000/v1}
+    api_key_env: null
+    model: small-slow
+    price_per_million_tokens: {input: 0.2, output: 0.8}
+    limits: {requests_per_minute: 600, tokens_per_minute: 10000000}
+    timeout_s: 3

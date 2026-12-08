@@ -1,0 +1,43 @@
+services:
+  api:
+    build: .
+    image: compliance-planner:latest
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
+    volumes:
+      - ./config:/app/config        # edit models.yaml / selected.yaml without rebuilding
+      - ./reports:/app/reports      # optimize / evaluate outputs land on the host
+      - ./eval:/app/eval            # eval set edits without rebuilding
+      - state:/app/state            # persistent spend ledger (total budget survives restarts)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # reach a local Ollama on the host
+    restart: unless-stopped
+
+  # Fault-injecting fake provider for load/chaos tests:  docker compose --profile chaos up
+  fake-llm:
+    profiles: ["chaos"]
+    image: compliance-planner:latest
+    command: ["python", "-m", "scripts.fake_llm_server"]
+    ports:
+      - "9000:9000"
+
+  api-chaos:
+    profiles: ["chaos"]
+    image: compliance-planner:latest
+    depends_on: [fake-llm]
+    ports:
+      - "8001:8000"
+    environment:
+      MODELS_CONFIG: config/models.chaos.yaml
+      SELECTED_CONFIG: config/selected.chaos.yaml
+      FAKE_LLM_URL: http://fake-llm:9000/v1
+      LEDGER_PATH: /tmp/chaos-ledger.sqlite
+      BUDGET_TOTAL_USD: "100"
+
+volumes:
+  state:

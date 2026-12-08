@@ -1,0 +1,9 @@
+.venv
+.env
+data
+reports
+**/__pycache__
+.pytest_cache
+client
+writeup
+.git

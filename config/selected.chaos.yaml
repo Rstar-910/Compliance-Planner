@@ -1,0 +1,5 @@
+# Step chains for the chaos test: every step starts on a broken model and must fall back.
+steps:
+  analyze: {model: fake-down, fallbacks: [fake-limited, fake-flaky, fake-slow]}
+  draft:   {model: fake-limited, fallbacks: [fake-flaky, fake-slow]}
+  verify:  {model: fake-slow, fallbacks: [fake-flaky, fake-limited]}

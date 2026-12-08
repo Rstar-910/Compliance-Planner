@@ -1,0 +1,213 @@
+# Compliance Planner
+
+Given a business scenario, the planner proposes a **compliant way to do it** under the SEBI / NSE
+algorithmic-trading documents in `documents/`:
+
+- **plan**: the steps and conditions needed, each with the rule that requires it and citations (document, page, verbatim quote);
+- **not_allowed**: what the rules forbid, with the nearest allowed alternative;
+- **open_questions**: points the documents do not settle.
+
+It uses only the 16 provided documents. Where documents conflict, the rule in force wins, and the answer names the document it relied on.
+*This is an engineering exercise, not legal advice.*
+
+## Quick start
+
+```bash
+cp .env.example .env          # add the API keys you have (any subset works)
+docker compose up --build     # builds the retrieval index into the image, serves on :8000
+
+curl -s localhost:8000/v1/plan -H 'content-type: application/json' -d '{
+  "scenario": "A stockbroker wants to let its retail clients run their own Python strategies through its trading API. What must it do?",
+  "max_cost_usd": 0.05}' | jq
+```
+
+Other endpoints:
+- `GET /healthz` lists the available models and the model chain for each step.
+- `GET /v1/usage` shows the total spend and token counts.
+
+## Configuring models and keys
+
+All models are defined in [config/models.yaml](config/models.yaml). Adding or swapping a model is a config change only:
+
+```yaml
+models:
+  - id: small-fast                  # your name for it
+    api: openai                     # openai (any Chat Completions server) | anthropic (Messages API)
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY       # key read from this env var (put it in .env)
+    model: llama-3.1-8b-instant
+    price_per_million_tokens: {input: 0.05, output: 0.08}
+    limits: {requests_per_minute: 30, tokens_per_minute: 6000}
+    # optional: timeout_s, max_output_tokens, json_mode, max_tokens_param, temperature,
+    #           extra_body (merged into the request), limits.max_concurrency
+```
+
+How models are handled:
+- **Missing key:** a model whose key variable is unset is skipped, not treated as an error.
+- **Environment expansion:** `${VAR:-default}` is expanded, e.g. for an Ollama host.
+- **No vendor SDKs:** both protocols are plain HTTP, so any OpenAI-compatible endpoint works by changing `base_url`. Examples: Groq, Gemini, OpenRouter, vLLM, Ollama.
+- **Prices:** the listed prices drive cost accounting, the caps and the optimizer, so set them to your provider's list prices.
+
+**Which model runs each step** is in `config/selected.yaml`, written by `optimize`:
+- Each step has a primary model plus ordered fallbacks.
+- Before `optimize` has run, every step uses all available models, most expensive first.
+- With docker compose, `config/` is mounted, so changes apply on restart without a rebuild.
+
+## Choosing models: `optimize`
+
+```bash
+docker compose run --rm api optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5
+# -> config/selected.yaml   (chosen model + fallbacks per step)
+# -> reports/optimize.csv   (every combination tried: quality, hallucination rate, cost/answer, p50/p95 latency)
+```
+
+Flags:
+- `--judge <model-id>`: which model grades answers. The default is the strongest available.
+- `--dev-size`: size of the first-stage screening set.
+- `--no-cache`: disable the response cache.
+
+How the search works:
+1. It runs the strongest combination as a reference.
+2. It predicts every other combination's cost from that run's token counts.
+3. It tries cheaper models one step at a time, biggest saving first. Each candidate is screened on a 6-scenario dev slice, and pruned if quality plus one standard error is below the bar.
+4. Survivors run on the full eval set.
+
+Budget and caching:
+- Pipeline and judge calls share a hard `--budget-usd` cap. A candidate whose predicted cost doesn't fit is skipped.
+- Responses are cached per (model, prompt). Combinations that share a step reuse it, and re-runs are cheap.
+- If the reference combination itself misses the bar, it is kept and the command exits with status 2.
+
+Re-running with a different `models.yaml` adapts with no code change.
+
+## Evaluation: `evaluate`
+
+```bash
+docker compose run --rm api evaluate --eval eval/scenarios.jsonl --budget-usd 3
+# -> reports/eval.csv (per scenario) and reports/eval.summary.json
+```
+
+The eval set is [eval/scenarios.jsonl](eval/scenarios.jsonl), generated from [eval/build_scenarios.py](eval/build_scenarios.py). It has 25 scenarios:
+- 10 where something is not allowed;
+- 5 that the documents do not settle;
+- 5 where an older document was amended or replaced:
+  - NSE consolidated circular 2025 → 2026;
+  - RA Regulations Nov 2025 → Oct 2026;
+  - SEBI glide path;
+  - the corrigendum on IBT tagging;
+  - empanelment criteria.
+
+Each scenario lists its key points, the section each belongs in, and acceptable gold citations (document + page). It also lists "stale" citations that would be wrong to rely on as the current rule. Gold pages were found by reading the documents and confirmed with exact-phrase searches over the extracted pages.
+
+How each metric is measured, in [eval/scoring.py](eval/scoring.py):
+
+| Metric | How |
+|---|---|
+| accuracy | An LLM judge marks each gold key point covered or not. It scores 1 in the right section, 0.5 in the wrong one. The figure is the mean over scenarios, and a failed answer counts 0. |
+| citation recall | Deterministic: the share of gold points where the answer cites an acceptable document at the gold page (±1). |
+| hallucination rate | The share of plan and not-allowed claims that are unsupported. A claim is unsupported if it has no citation, if its quote isn't on the cited page (checked against the source text), or if the judge says the quotes don't support it. The rate is reported for the final answer and for the raw draft before verification. |
+| cost per answer | The sum over the answer's model calls of tokens × configured price. Under the cache it's nominal cost, meaning what the calls would have cost. |
+| latency p50/p95 | Wall time per answer. Under the cache, the original latency of cached calls is added back. |
+| quality | 0.6·accuracy + 0.2·citation recall + 0.2·(1 − hallucination rate). The optimizer's `--min-quality` bar applies to this. |
+
+## Pipeline
+
+```
+scenario ─► analyze (LLM: actors, issues, 4-6 search queries)
+         ─► retrieve (BM25 + local embeddings, RRF fusion, superseded docs down-weighted,
+                      the in-force counterpart of any superseded chunk pulled in)
+         ─► draft (LLM: plan / not_allowed / open_questions citing excerpt ids + verbatim quotes)
+         ─► verify (deterministic: every quote must be on the cited page, snapped to source text,
+                    document & page come from the chunk, never from the model;
+                    optional LLM check that quotes support claims - the optimizer may "skip" it)
+```
+
+**Document preparation** (`ingest`, run at image build):
+- PDFs are extracted page by page.
+- DOCX pages follow Word's stored page breaks.
+- Chunks never cross pages, so every citation has an exact page, and they start at clause numbers.
+- Retrieval uses a local ONNX embedding model (fastembed, bge-small), so it needs no embedding API key.
+
+**Document registry:** [documents/registry.yaml](documents/registry.yaml), hand-curated, records each document's date and status, and what it amends or replaces. Two examples:
+- The 2026 NSE circular replaces the 2025 one.
+- The RA Regulations as of Oct 2026 replace the Nov 2025 version.
+
+## Reliability and cost controls
+
+- **Rate limits:**
+  - Each model has a client-side sliding window on requests and tokens per minute, from its `limits`. Waiters are served first come, first served.
+  - On a provider 429 the model is paused for its `Retry-After`. If the expected wait is too long, the call falls back to the next model at once.
+- **Retries and fallback:**
+  - Every call has a timeout.
+  - 429, 5xx and timeouts are retried with exponential backoff and jitter, then fall back to the next model in the step's chain.
+  - 400 and 401 skip straight to the next model.
+  - A per-model circuit breaker opens after repeated failures.
+- **Cost caps:**
+  - A per-request cap (`MAX_COST_PER_REQUEST_USD`, which a request's `max_cost_usd` can lower) and a total budget (`BUDGET_TOTAL_USD`, persisted in SQLite).
+  - Before every call, the worst-case cost (estimated input plus `max_tokens` output) is reserved against both caps under one lock. If it doesn't fit, the request fails cleanly with **HTTP 402** before any money is spent.
+  - After the call, the actual cost is committed. Timed-out or cancelled calls are charged the reservation, because the provider may still bill them.
+- **Under parallel load:** totals stay exact because all accounting goes through that one lock.
+- **Errors:** every error has the body `{"error": {"type", "message"}}`.
+
+  | HTTP | Error type |
+  |---|---|
+  | 400 | `invalid_request` |
+  | 402 | `budget_exceeded` |
+  | 429 | `rate_limited` |
+  | 502 | `upstream_invalid_output` |
+  | 503 | `upstream_unavailable` |
+  | 504 | `timeout` |
+  | 500 | `internal_error` |
+
+## Python client
+
+```bash
+pip install ./client
+```
+```python
+from compliance_planner_client import PlannerClient, AsyncPlannerClient, BudgetExceededError
+
+with PlannerClient("http://localhost:8000") as c:
+    r = c.plan("A fintech app with no SEBI registration wants to ...", max_cost_usd=0.05)
+    for step in r.plan:
+        print(step.step, [(x.document, x.page) for x in step.citations])
+```
+
+The client provides:
+- **Typed models:** `PlanResponse`, `PlanStep`, `Citation`, and the rest.
+- **Sync and async clients.**
+- **Typed errors:** `InvalidRequestError`, `BudgetExceededError`, `RateLimitedError`, `TimeoutError`, `ServerError`, `ConnectionError`. All are subclasses of `PlannerError`.
+- **Retries:** on 429, 502, 503 and connection errors, with backoff that honours `Retry-After`.
+
+## Tests
+
+```bash
+uv venv && uv pip install -e ".[dev]" && ingest   # ingest builds data/index (needed by pipeline tests)
+pytest                                            # server: LLM layer, pipeline, API, optimizer (no network)
+cd client && pip install -e ".[test]" && pytest   # client library
+```
+
+## Load and chaos test
+
+```bash
+docker compose --profile chaos up -d    # fake provider (:9000) + a server wired to it (:8001)
+python -m scripts.loadtest --url http://localhost:8001 --concurrency 30 --requests 60 \
+       --fake-stats http://localhost:9000/stats
+```
+
+The fake provider has four broken models, and every step's primary model is one of them:
+- one is always down (503);
+- one is rate-limited (it returns 429 above 30 requests per minute, and we configure 25);
+- one is flaky (30% of calls return 500);
+- one hangs (20% of calls hang, which causes timeouts).
+
+The script reports status codes, latency, and whether the server's spend grew by exactly the sum of per-response costs. It also prints the most requests each fake model saw in any 60 s window.
+
+## Layout
+
+```
+app/llm/        adapters (OpenAI, Anthropic), rate limiter, budget ledger, router (retry/fallback/breaker)
+app/ingest/     extraction, chunking, hybrid index        app/retrieve.py   retrieval + status-aware rerank
+app/pipeline/   prompts, planner, citation verification   app/api.py        FastAPI service
+eval/           scenarios, scoring, runner                optimize/         model search
+client/         pip-installable client                    scripts/          load test, fake provider
+```
