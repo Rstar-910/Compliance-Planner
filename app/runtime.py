@@ -48,6 +48,7 @@ def build_runtime(s: Settings | None = None, ledger: BudgetLedger | None = None,
     index = index or ensure_index(s)
     r = pipeline_cfg.get("retrieval", {})
     retriever = Retriever(index, top_per_query=r.get("top_per_query", 30), max_chunks=r.get("max_chunks", 14),
-                          per_page=r.get("per_page", 2), superseded_weight=r.get("superseded_weight", 0.5))
+                          per_page=r.get("per_page", 2), superseded_weight=r.get("superseded_weight", 0.5),
+                          neighbors=r.get("neighbors", 0))
     planner = Planner(router, index, retriever, selection, pipeline_cfg)
     return Runtime(s, router, ledger, index, planner, pipeline_cfg)

@@ -11,5 +11,6 @@ steps:
 retrieval:
   max_chunks: 16          # excerpts shown to the drafting model
   top_per_query: 30       # candidates per query per retriever before fusion
-  per_page: 2             # at most this many chunks from one page
+  per_page: 3             # at most this many chunks from one page
+  neighbors: 4            # add the adjacent same-page chunk of the top hits (rules continue across clauses)
   superseded_weight: 0.5  # score multiplier for documents marked superseded

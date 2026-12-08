@@ -1,15 +1,15 @@
 {
   "n": 4,
   "ok": 4,
-  "accuracy": 0.527075,
-  "citation_recall": 0.670825,
-  "hallucination_rate": 0.0,
-  "raw_hallucination_rate": 0.0,
-  "quality": 0.650425,
-  "cost_per_answer": 0.002507,
-  "p50_latency_ms": 111284.4,
-  "p95_latency_ms": 151583.6,
-  "judge_cost_usd": 0.001569,
+  "accuracy": 0.610425,
+  "citation_recall": 0.79375,
+  "hallucination_rate": 0.040816,
+  "raw_hallucination_rate": 0.019231,
+  "quality": 0.715275,
+  "cost_per_answer": 0.003308,
+  "p50_latency_ms": 297366.9,
+  "p95_latency_ms": 363481.3,
+  "judge_cost_usd": 0.002999,
   "models": {
     "analyze": [
       "gemini-flash"
@@ -22,5 +22,5 @@
     ]
   },
   "judge": "groq-gpt-oss-120b",
-  "eval_spend_usd": 0.011596
+  "eval_spend_usd": 0.01623
 }

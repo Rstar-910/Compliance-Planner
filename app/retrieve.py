@@ -34,23 +34,31 @@ class Retrieved:
 
 class Retriever:
     def __init__(self, index: Index, top_per_query: int = 30, max_chunks: int = 14,
-                 per_page: int = 2, superseded_weight: float = 0.5):
+                 per_page: int = 2, superseded_weight: float = 0.5, neighbors: int = 0,
+                 per_query_k: int = 2):
         self.index = index
         self.top_per_query = top_per_query
         self.max_chunks = max_chunks
         self.per_page = per_page
         self.superseded_weight = superseded_weight
+        self.neighbors = neighbors  # extra adjacent chunks to add around the best hits
+        self.per_query_k = per_query_k
 
-    def _rrf(self, queries: list[str]) -> np.ndarray:
+    def _rrf(self, queries: list[str]) -> tuple[np.ndarray, list[np.ndarray]]:
+        """Fused score over all queries, plus each query's own fused ranking."""
         n = len(self.index.chunks)
         fused = np.zeros(n, dtype=np.float64)
+        per_query = []
         qvecs = self.index.embed_queries(queries)
         for q, qv in zip(queries, qvecs):
+            mine = np.zeros(n, dtype=np.float64)
             for scores in (self.index.bm25_scores(q), self.index.dense_scores(qv)):
                 top = np.argsort(-scores)[: self.top_per_query]
                 for rank, i in enumerate(top):
-                    fused[i] += 1.0 / (RRF_K + rank + 1)
-        return fused
+                    mine[i] += 1.0 / (RRF_K + rank + 1)
+            fused += mine
+            per_query.append(mine)
+        return fused, per_query
 
     def _weight(self, doc: str) -> float:
         status = self.index.doc_meta(doc).get("status", "in_force")
@@ -59,25 +67,49 @@ class Retriever:
     def search(self, queries: list[str], max_chunks: int | None = None) -> list[Retrieved]:
         queries = [q for q in queries if q and q.strip()][:8] or ["algorithmic trading"]
         max_chunks = max_chunks or self.max_chunks
-        fused = self._rrf(queries)
-        for i, c in enumerate(self.index.chunks):
-            fused[i] *= self._weight(c.doc)
-        order = np.argsort(-fused)
+        fused, per_query = self._rrf(queries)
+        weights = np.array([self._weight(c.doc) for c in self.index.chunks])
+        fused *= weights
 
         picked: list[int] = []
         per_page: dict[tuple[str, int], int] = {}
-        for i in order:
-            if fused[i] <= 0 or len(picked) >= max_chunks:
-                break
+
+        def take(i) -> bool:
             c = self.index.chunks[i]
             key = (c.doc, c.page)
-            if per_page.get(key, 0) >= self.per_page:
-                continue
+            if i in picked or per_page.get(key, 0) >= self.per_page:
+                return False
             per_page[key] = per_page.get(key, 0) + 1
             picked.append(int(i))
+            return True
+
+        # 1. every query keeps its own best hits (a sub-question matched by one query only is not
+        #    crowded out by chunks that match many queries a little), 2. fill by fused score.
+        for mine in per_query:
+            got = 0
+            for i in np.argsort(-(mine * weights)):
+                if got >= self.per_query_k or len(picked) >= max_chunks or mine[i] <= 0:
+                    break
+                got += take(i)
+        for i in np.argsort(-fused):
+            if fused[i] <= 0 or len(picked) >= max_chunks:
+                break
+            take(i)
+
+        # Rules often continue in the next clause (e.g. "2. threshold is 10 OPS" / "3. below it..."):
+        # add same-page neighbours of the best hits.
+        extra: list[int] = []
+        for i in picked[: self.neighbors]:
+            if len(extra) >= self.neighbors:
+                break
+            for j in (i + 1, i - 1):
+                if 0 <= j < len(self.index.chunks) and j not in picked and j not in extra:
+                    a, b = self.index.chunks[i], self.index.chunks[j]
+                    if a.doc == b.doc and a.page == b.page:
+                        extra.append(j)
+                        break
 
         # Pull in the in-force counterpart of any superseded chunk.
-        extra: list[int] = []
         for i in picked:
             c = self.index.chunks[i]
             replaced_by = self.index.doc_meta(c.doc).get("superseded_by")
