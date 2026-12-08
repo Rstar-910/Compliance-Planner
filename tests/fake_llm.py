@@ -23,7 +23,8 @@ class FakeLLM:
         system = req.messages[0]["content"]
         user = req.messages[-1]["content"]
         step = "analyze" if "analyse business scenarios" in system else \
-            "verify" if "You check citations" in system else "draft"
+            "verify" if "You check citations" in system else \
+            "judge" if "You grade answers" in system else "draft"
         self.calls.append((cfg.id, step))
         if self.latency:
             await asyncio.sleep(self.latency)
@@ -35,6 +36,11 @@ class FakeLLM:
         if step == "analyze":
             out = {"actors": ["broker"], "issues": ["API access for retail clients"],
                    "queries": ["static IP API key client", "algo registration exchange"]}
+        elif step == "judge":
+            n_points = user.count('"point"')
+            ids = re.findall(r'"id": "(A\d+)"', user)
+            out = {"points": [{"n": i, "covered": i % 2 == 1, "section_ok": True} for i in range(1, n_points + 1)],
+                   "items": [{"id": a, "supported": True} for a in ids]}
         elif step == "verify":
             claims = json.loads(user.split("Claims:\n", 1)[1])
             out = {"results": [{"id": c["id"], "supported": c["id"] not in self.verify_rejects, "reason": "x"}

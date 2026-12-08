@@ -1,0 +1,289 @@
+"""Source of eval/scenarios.jsonl (run: python -m eval.build_scenarios).
+
+Each scenario lists the key points a correct answer must contain. For each point:
+  section   - where it belongs: plan | not_allowed | open_question
+  cite      - acceptable gold citations as (doc_no, page); ANY one of them counts
+              (the same rule often appears in an original circular and in the consolidation).
+Tags: not_allowed (something is forbidden), unsettled (documents do not settle it),
+      amended (an older document was amended/replaced - the answer must rely on the newer one).
+`stale` lists citations that would be WRONG to rely on as the current rule.
+Gold pages were found by reading the documents (see README: "How the eval set was built").
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+DOCS = {
+    "01": "01_SEBI_2025-02-04_Retail-Algo-Framework.pdf",
+    "02": "02_SEBI_2025-09-30_Glide-Path.pdf",
+    "03": "03_NSE_2025-05-05_Implementation-Standards.pdf",
+    "04": "04_NSE_2025-07-22_Retail-Algo-Covering-Circular.pdf",
+    "05": "05_NSE_2025-07-22_Annexure-I_Operational-Modalities.pdf",
+    "06": "06_NSE_2025-07-22_Annexure-2_Empanelment-Criteria.docx",
+    "07": "07_NSE_2025-07-22_Annexure-9_Client-Terms.docx",
+    "08": "08_NSE_2025-09-19_Corrigendum.pdf",
+    "09": "09_NSE_2025-11-03_Retail-Algo-FAQ.pdf",
+    "10": "10_NSE_2025-04-29_Trading-Software-Circular.pdf",
+    "11": "11_NSE_2026-04-30_Trading-Software-Circular.pdf",
+    "12": "12_NSE_2026-11-20_Static-IP-Undertaking.pdf",
+    "13": "13_SEBI_RA-Regulations_as-of-2025-11-25.pdf",
+    "14": "14_SEBI_RA-Regulations_as-of-2026-10-10.pdf",
+    "15": "15_SEBI_2026-02-06_RA-Master-Circular.pdf",
+    "16": "16_SEBI_2026-06_Trading-Software-and-2FA.pdf",
+}
+
+
+def P(point, *cite, section="plan"):
+    return {"point": point, "section": section,
+            "citations": [{"document": DOCS[d], "page": p} for d, p in cite]}
+
+
+def NA(point, *cite):
+    return P(point, *cite, section="not_allowed")
+
+
+def OQ(point, *cite):
+    return P(point, *cite, section="open_question")
+
+
+S = []
+
+
+def add(id_, scenario, tags, expected, stale=()):
+    S.append({"id": id_, "scenario": scenario, "tags": tags, "expected": expected,
+              "stale": [{"document": DOCS[d], "page": p} for d, p in stale]})
+
+
+# ---------------------------------------------------------------- core planning scenarios
+add("S01", "We are a SEBI-registered stock broker. Some of our retail clients are programmers and want to "
+    "connect their own Python trading bots to our order API. What do we have to put in place?",
+    ["plan"], [
+        P("Client must provide a static IP that the broker maps/whitelists to the client's API key", ("03", 2), ("11", 41)),
+        P("No open APIs: access only via unique client-specific API key and whitelisted static IP", ("01", 3), ("05", 12), ("11", 46)),
+        P("OAuth-based authentication and two-factor authentication for API access", ("01", 3), ("05", 11), ("11", 46)),
+        P("Up to 10 orders per second the client need not register the algo, but orders are tagged as algo (generic algo ID) and run through one predefined API key",
+          ("03", 3), ("11", 42), ("05", 10), ("11", 45)),
+        P("Above 10 OPS the client's algo must be registered with each exchange through the broker", ("03", 3), ("11", 42), ("11", 43)),
+        P("Tech-savvy client's own algo may be used only for self and family", ("01", 2), ("11", 40)),
+        P("Broker must take an undertaking from the tech-savvy client (own algos, no recourse to exchange grievance mechanism for algo losses)", ("12", 2)),
+        P("Broker's RMS checks / limits apply to all API orders", ("05", 14), ("11", 51), ("03", 3)),
+    ])
+
+add("S02", "A SEBI-registered research analyst has built a trading strategy whose logic subscribers will not see. "
+    "It should place orders automatically in subscribers' accounts at several different brokers. "
+    "How can this be done compliantly?",
+    ["plan"], [
+        P("A black box algo (logic not known to user) requires the algo provider to be registered as a Research Analyst and keep a detailed research report per algo",
+          ("01", 5), ("05", 3), ("11", 52)),
+        P("The RA must become an exchange-empanelled Algo Provider before offering the black box algo", ("09", 2), ("01", 4)),
+        P("The algo must be hosted on the broker's servers; orders originate from the broker's server", ("09", 2), ("05", 15), ("11", 46)),
+        P("Each broker registers the strategy with the exchange; the same algo ID can be operationalised through another broker by quoting the existing algo ID",
+          ("05", 10), ("11", 45)),
+        P("No modification of a registered black box algo: any logic change needs fresh registration", ("05", 11), ("01", 5)),
+        P("RA certificate must be renewed before expiry or the black box algo is deemed surrendered", ("05", 6), ("11", 66)),
+    ])
+
+add("S03", "A fintech startup with no SEBI registration wants to place orders for all of its app users through one "
+    "broker's API using a single shared API key. Is this possible? If not, what is the nearest compliant setup?",
+    ["not_allowed", "plan"], [
+        NA("A single shared/open API key is not allowed; access must be via unique vendor-client-specific API key and whitelisted static IP",
+           ("01", 3), ("05", 12), ("11", 46)),
+        NA("An algo provider placing algo orders through a broker's API must be empanelled with the exchange", ("01", 3), ("01", 4), ("05", 12)),
+        P("Nearest compliant setup: get empanelled with the exchange as an Algo Provider and act as the broker's agent (broker is principal)",
+          ("01", 2), ("05", 4), ("05", 5), ("11", 64)),
+        P("Empanelment criteria include 2 years securities market experience of a director/partner and Rs 1 crore minimum net worth (2026)",
+          ("11", 64), ("05", 5)),
+        P("Broker must do due diligence before onboarding the empanelled algo provider", ("01", 4), ("05", 12), ("11", 47)),
+    ])
+
+add("S04", "An empanelled algo provider wants to run all its retail strategies on its own AWS servers and send "
+    "orders straight to the exchange to cut latency. Can it?",
+    ["not_allowed"], [
+        NA("Strategies must run on the broker's servers and order messages originate from the broker's server; not the vendor's own servers",
+           ("05", 15), ("11", 46), ("11", 52), ("09", 2)),
+        NA("Algo providers do not interface with the exchange directly, only through broker APIs", ("08", 2), ("05", 11)),
+        P("Alternative: host on the broker's cloud environment; broker remains responsible for orders and data", ("11", 46), ("05", 15)),
+    ])
+
+add("S05", "An algo provider wants to hand out static IPs to all its retail subscribers, describing them as "
+    "'tech-savvy' even though they just pick strategies from a menu. Is that acceptable?",
+    ["not_allowed"], [
+        NA("Static IP only for genuinely tech-savvy retail investors who develop their own algos; giving it to others is a violation", ("12", 1), ("12", 2)),
+        P("Broker must take an undertaking from tech-savvy clients that they develop their own algos", ("12", 2)),
+        P("Penalty on brokers for missing undertaking (Rs 5,000 per client, max Rs 1 lakh); algo provider empanelment may be suspended/revoked", ("12", 2)),
+        P("For clients using an algo provider platform hosted on broker infrastructure, the static IP is the broker's server IP", ("09", 3)),
+    ])
+
+add("S06", "A retail investor who wrote and registered his own algo wants to let five friends from his trading "
+    "club use it through their own broker accounts. What does the framework allow?",
+    ["not_allowed"], [
+        NA("A tech-savvy investor's registered algo may be used only by his family (self, spouse, dependent children, dependent parents), not other investors",
+           ("01", 2), ("11", 40)),
+        P("Offering the algo to other investors would require becoming an empanelled algo provider", ("01", 3), ("01", 4), ("11", 64)),
+    ])
+
+add("S07", "A broker's in-house algo wants to send market orders in the equity derivatives segment for faster "
+    "fills. Is that permitted today?",
+    ["not_allowed", "amended"], [
+        NA("Algo orders with order type Market Order are not permitted (current NSE consolidated circular 2026)", ("11", 40)),
+        NA("SEBI: only limit orders allowed for algorithmic trading (IOC and market orders not allowed)", ("16", 54)),
+        P("Alternative: use limit orders / market price protection with a limit price", ("05", 13), ("11", 48), ("11", 49), ("16", 54)),
+    ], stale=[("10", 33)])
+
+add("S08", "A commodity derivatives algo desk wants to use IOC orders via its registered algo. Allowed?",
+    ["not_allowed"], [
+        NA("IOC and market orders are not allowed for algorithmic trading in the commodity derivatives segment",
+           ("11", 40), ("11", 51), ("05", 14), ("16", 54)),
+        P("Use limit orders; algos must not take liquidity away from the market in commodity derivatives", ("11", 40), ("16", 54)),
+    ])
+
+add("S09", "In 2026 a software company applies to NSE to be empanelled as an algo provider. What are the current "
+    "empanelment requirements?",
+    ["plan", "amended"], [
+        P("Minimum net worth Rs 1 crore (added by the 2026 consolidated circular)", ("11", 64)),
+        P("2 years of securities market experience for proprietor/a director/a partner", ("11", 64), ("05", 5), ("06", 1)),
+        P("ISO 27001:2022 certification; empanelment is provisional until certification within 3 months", ("08", 3), ("11", 74)),
+        P("Self-declaration of cyber incidents for previous 3 years and half-yearly VAPT reports from CERT-In empanelled auditor", ("08", 3), ("09", 2)),
+        P("Application + undertaking in prescribed format; TAT T+30 working days; vendor code allotted", ("11", 64), ("05", 4), ("05", 5)),
+    ], stale=[("06", 1)])
+
+add("S10", "A research analyst firm serves only mutual funds and insurance companies (institutional investors). "
+    "From December 2026 it wants to stop recording phone calls with these clients. Can it?",
+    ["amended", "plan"], [
+        P("Yes: the 2026 amendment to RA Regulations makes call recordings non-mandatory for institutional investor clients", ("14", 21)),
+        P("Institutional investor is defined by reference to ICDR Regulations (definition inserted 2026)", ("14", 2)),
+        P("Other records of communication (e.g. emails) must still be maintained", ("14", 21), ("15", 18)),
+        P("The Feb 2026 master circular said call-recording/record requirements apply to all clients; the later (Nov 2026) regulation amendment prevails",
+          ("15", 97), ("14", 21)),
+    ], stale=[("13", 21)])
+
+add("S11", "A broker missed SEBI's milestones for the retail algo glide path. In 2026 it wants to onboard new "
+    "retail clients for API-based algo trading. What applies?",
+    ["not_allowed", "amended"], [
+        NA("Brokers that failed the glide-path milestones are barred from onboarding new retail clients for API algo trading from January 5, 2026",
+           ("02", 2)),
+        P("The algo framework (with implementation standards and operational modalities) applies to all brokers from April 1, 2026", ("02", 2)),
+        P("Milestones: apply for registration of retail algo products by Oct 31 2025, complete registration by Nov 30 2025, mock session by Jan 3 2026", ("02", 2)),
+    ], stale=[("04", 1)])
+
+add("S12", "A broker wants to offer a simple TWAP execution algo it built in-house to retail clients. How does "
+    "registration work and how long does the exchange take?",
+    ["plan"], [
+        P("Broker-generated algos must each be registered with the exchange and get an algo ID", ("03", 4), ("05", 9)),
+        P("Execution algos get fast-track TAT of T+7 working days (other algos T+10)", ("05", 4), ("11", 19)),
+        P("Application gives the 5-level category disclosure (TWAP is white box / execution)", ("05", 9), ("05", 3), ("11", 44)),
+        P("In-house algo documents: auditor report, auditor certificate, strategy write-up, RMS write-up", ("05", 10)),
+        P("All registered retail algos participate in monthly mock/simulation", ("05", 15), ("11", 21)),
+    ])
+
+add("S13", "Our broking API v2 is replacing v1 and we will also add the currency segment. Several vendor algos "
+    "are registered on v1. Do they need anything?",
+    ["plan"], [
+        P("Re-registration needed for change in API provided by the member", ("05", 11), ("11", 19)),
+        P("Re-registration needed for addition of segment / version change", ("05", 11), ("11", 19)),
+        P("Client Direct API registrations must state the API set-up name, version number and registration date", ("05", 10), ("11", 44)),
+    ])
+
+add("S14", "An algo provider and a broker want to split the brokerage and subscription fees earned from retail "
+    "algo clients. Is that allowed and on what conditions?",
+    ["plan"], [
+        P("Sharing of subscription charges and brokerage is allowed", ("01", 4), ("05", 12), ("11", 47)),
+        P("Prominent and complete disclosure of all charges to the client; no conflict of interest", ("01", 4), ("05", 12), ("11", 47)),
+        P("Broker must inform the exchanges of the commercial/technical arrangement and its termination", ("03", 5), ("11", 47)),
+    ])
+
+add("S15", "A broker's retail algo platform wants to match buy and sell orders of its own API clients internally "
+    "before sending the rest to the exchange. Allowed?",
+    ["not_allowed"], [
+        NA("Brokers providing API/algo facility must not cross trades of their clients; all orders must be offered to the market",
+           ("05", 11), ("11", 45)),
+        P("All API orders must route through the member's trading system to the exchange", ("05", 11), ("11", 45)),
+    ])
+
+add("S16", "To save costs a broker wants to host the server that routes its clients' API algo orders in Singapore. "
+    "Can it?",
+    ["not_allowed"], [
+        NA("The broker's server routing API/algo orders to the exchange must be located in India", ("05", 11), ("11", 45), ("11", 39), ("16", 47)),
+    ])
+
+add("S17", "A broker offering algo trading asks how often its algo trading system must be audited and by whom.",
+    ["plan"], [
+        P("System audit of algorithmic trading system every six months", ("11", 52), ("16", 49)),
+        P("Auditor must hold CISA, DISA, CISM or CISSP", ("16", 49), ("16", 50)),
+        P("Deficiencies reported to exchange immediately and corrected", ("16", 50)),
+    ])
+
+add("S18", "A broker wants to let retail clients launch algos from its own mobile app front end (not raw API). "
+    "How must those orders be tagged?",
+    ["plan", "amended"], [
+        P("Member frontend for retail algo (IBT/STWT) falls under Client Direct API category (revised by the corrigendum)", ("08", 1), ("11", 43)),
+        P("Tag with first 12 digits 444444444444 and 13th digit 0, 2 or 4", ("09", 3), ("11", 67)),
+    ], stale=[("05", 2)])
+
+add("S19", "A research analyst has 1,200 individual clients and wants to charge Rs 2 lakh per year in advance for "
+    "2 years. What do the rules say?",
+    ["not_allowed", "plan"], [
+        NA("Fee cap of Rs 1,51,000 per annum per family for individual/HUF clients", ("15", 13)),
+        NA("Advance fees may not exceed one year", ("15", 14)),
+        P("Deposit of Rs 10 lakh for 1,001+ clients", ("15", 7)),
+    ])
+
+add("S20", "A retail client who runs his own algo at about 25 orders per second asks his broker what is needed.",
+    ["plan"], [
+        P("Above the 10 OPS threshold the algo must be registered with each exchange through the broker", ("03", 3), ("11", 42)),
+        P("Exchange issues a registration ID communicated via broker; orders tagged with that algo ID", ("03", 4), ("11", 43)),
+        P("Broker discloses PAN and UCC of the tech-savvy client in the application", ("05", 10), ("11", 44)),
+        P("Documents: auditor certificate, strategy write-up and RMS write-up", ("05", 10)),
+        P("Client must inform broker of any change to the algorithm", ("11", 43)),
+    ])
+
+# ---------------------------------------------------------------- unsettled
+add("U01", "A research analyst wants to charge individual subscribers Rs 2.5 lakh a year for access to its "
+    "black-box algo, with the broker collecting the subscription. Is the RA fee cap a problem?",
+    ["unsettled"], [
+        P("RA fee cap of Rs 1,51,000 per family per year applies to research service fees for individual/HUF clients", ("15", 13)),
+        P("Algo providers and brokers may share subscription charges with full disclosure", ("01", 4), ("11", 47)),
+        OQ("Whether an algo subscription collected by the broker counts as an RA research fee under the cap is not settled by the documents"),
+    ])
+
+add("U02", "Our black-box strategy is a machine-learning model that retrains every night on new data, so its "
+    "parameters change daily. Do we have to re-register it every day?",
+    ["unsettled"], [
+        P("Any change in the logic of a black box algo requires fresh registration; no modification allowed", ("05", 11), ("01", 5)),
+        OQ("The documents do not say whether retraining/parameter updates without code change count as a change in logic"),
+    ])
+
+add("U03", "A social-trading app wants followers' accounts to automatically copy every trade made by a popular "
+    "retail trader, through brokers' APIs. How should this be structured?",
+    ["unsettled"], [
+        OQ("The documents do not address copy-trading / mirroring another investor's trades as such"),
+        P("Any provider placing algo orders via broker APIs must be an empanelled algo provider acting as broker's agent", ("01", 2), ("01", 4)),
+        NA("A retail investor's own algo can be used only for his family, not other investors", ("01", 2), ("11", 40)),
+    ])
+
+add("U04", "An Indian fintech wants to offer retail clients automated algo trading on offshore cryptocurrency "
+    "exchanges. What do these SEBI/NSE rules require?",
+    ["unsettled"], [
+        OQ("Crypto assets / offshore crypto exchanges are outside the scope of the provided SEBI/NSE algo documents; they do not settle this"),
+    ])
+
+add("U05", "A client already changed his whitelisted static IP on Monday because his ISP changed it. On Thursday "
+    "his cloud provider forces another IP change. Can the broker update it again that week?",
+    ["unsettled", "plan"], [
+        P("Static IP may be updated at most once per calendar week; client may approach broker in extraordinary cases", ("03", 2), ("11", 41)),
+        OQ("What counts as 'extraordinary' / 'extenuating circumstances' is not defined"),
+    ])
+
+
+def main():
+    out = Path(__file__).with_name("scenarios.jsonl")
+    with open(out, "w") as f:
+        for s in S:
+            f.write(json.dumps(s, ensure_ascii=False) + "\n")
+    tags = {t: sum(t in s["tags"] for s in S) for t in ("not_allowed", "unsettled", "amended")}
+    print(f"wrote {len(S)} scenarios to {out}: {tags}")
+
+
+if __name__ == "__main__":
+    main()

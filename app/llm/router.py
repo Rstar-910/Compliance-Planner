@@ -168,7 +168,7 @@ class LLMRouter:
             hit = self.cache.get(k)
             if hit:
                 cost = cfg.cost(hit["in"], hit["out"])
-                await self.ledger.record_cached(budget, step, cfg.id, hit["in"], hit["out"], cost)
+                await self.ledger.record_cached(budget, step, cfg.id, hit["in"], hit["out"], cost, hit.get("ms", 0.0))
                 return ChatResult(hit["text"], hit["in"], hit["out"], cfg.id, cost, hit.get("ms", 0.0), cached=True)
 
         last: LLMError | None = None
@@ -202,7 +202,7 @@ class LLMRouter:
                 latency_ms = (time.perf_counter() - t0) * 1000
                 limiter.reconcile(ev, in_tok + out_tok)
                 cost = cfg.cost(in_tok, out_tok)
-                await self.ledger.commit(reservation, cost, in_tok, out_tok, step, cfg.id)
+                await self.ledger.commit(reservation, cost, in_tok, out_tok, step, cfg.id, latency_ms)
                 billed = True
                 self.breakers[cfg.id].success()
                 attempts.append(f"{cfg.id}:ok")

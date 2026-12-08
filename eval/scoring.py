@@ -1,0 +1,127 @@
+"""Scoring one answer against one eval scenario.
+
+Metrics (per scenario; aggregated as means):
+  accuracy          key-point recall judged by an LLM: a gold point counts 1 if the answer states it
+                    in the right section (plan / not_allowed / open_question), 0.5 if stated in the
+                    wrong section, else 0.
+  citation_recall   deterministic: share of gold points (that have gold citations) for which the answer
+                    cites one of the acceptable documents at the gold page (+/-1 page).
+  hallucination     share of answer claims (plan + not_allowed items) that are unsupported:
+                    no citation, OR a quote that is not on the cited page (deterministic check against
+                    the source text), OR quotes the judge says do not support the claim.
+  stale             claims whose only support is a citation the scenario marks as superseded.
+  quality           0.6*accuracy + 0.2*citation_recall + 0.2*(1 - hallucination)   (the optimizer's bar)
+"""
+from __future__ import annotations
+
+import json
+
+from app.pipeline.verify import find_quote
+
+JUDGE_SYSTEM = """You grade answers of a regulatory compliance planner against an answer key.
+You get (1) KEY POINTS a correct answer must contain, each with the section it belongs in
+(plan / not_allowed / open_question), and (2) the ANSWER's items, each with its section and the
+verbatim quotes it cites.
+
+For each key point decide:
+  "covered": does some answer item state this point (same substance; wording may differ)?
+  "section_ok": is it stated in the expected section? (an open_question point is also satisfied if the
+               answer clearly says the documents do not settle it)
+For each answer item (id A1, A2, ...) that is a plan or not_allowed item decide:
+  "supported": do its quotes, read literally, support what the item claims? Partial/related is NOT support.
+
+Return ONLY JSON:
+{"points": [{"n": 1, "covered": true, "section_ok": true}],
+ "items": [{"id": "A1", "supported": true}]}"""
+
+
+def answer_items(answer: dict) -> list[dict]:
+    items = []
+    for it in answer.get("plan", []):
+        items.append({"section": "plan", "text": f"{it.get('step', '')} - {it.get('why', '')}",
+                      "citations": it.get("citations", [])})
+    for it in answer.get("not_allowed", []):
+        items.append({"section": "not_allowed",
+                      "text": f"NOT ALLOWED: {it.get('what', '')} - alternative: {it.get('alternative', '')}",
+                      "citations": it.get("citations", [])})
+    for it in answer.get("open_questions", []):
+        items.append({"section": "open_question", "text": f"{it.get('question', '')} - {it.get('why_unclear', '')}",
+                      "citations": []})
+    for n, it in enumerate(items, 1):
+        it["id"] = f"A{n}"
+    return items
+
+
+def judge_user(scenario: dict, items: list[dict]) -> str:
+    points = [{"n": n, "section": p["section"], "point": p["point"]} for n, p in enumerate(scenario["expected"], 1)]
+    shown = [{"id": i["id"], "section": i["section"], "text": i["text"][:500],
+              "quotes": [c.get("quote", "")[:300] for c in i["citations"]]} for i in items]
+    return (f"SCENARIO: {scenario['scenario']}\n\nKEY POINTS:\n{json.dumps(points, ensure_ascii=False, indent=1)}"
+            f"\n\nANSWER ITEMS:\n{json.dumps(shown, ensure_ascii=False, indent=1)}")
+
+
+def _cites(c: dict, gold: dict) -> bool:
+    return c.get("document") == gold["document"] and abs(int(c.get("page", -99)) - int(gold["page"])) <= 1
+
+
+def deterministic_checks(scenario: dict, answer: dict, pages: dict) -> dict:
+    items = answer_items(answer)
+    claims = [i for i in items if i["section"] != "open_question"]
+    all_cits = [c for i in claims for c in i["citations"]]
+    # citation recall
+    gold_points = [p for p in scenario["expected"] if p["citations"]]
+    hit = sum(any(_cites(c, g) for c in all_cits for g in p["citations"]) for p in gold_points)
+    citation_recall = hit / len(gold_points) if gold_points else 1.0
+    # quote grounding per claim
+    ungrounded = set()
+    for i in claims:
+        if not i["citations"]:
+            ungrounded.add(i["id"])
+            continue
+        for c in i["citations"]:
+            text = pages.get((c.get("document"), c.get("page")), "")
+            if not text or not find_quote(c.get("quote", ""), text):
+                ungrounded.add(i["id"])
+                break
+    stale = [g for g in scenario.get("stale", [])]
+    stale_claims = sum(1 for i in claims if i["citations"] and all(any(_cites(c, s) for s in stale) for c in i["citations"]))
+    return {"items": items, "claims": claims, "citation_recall": citation_recall,
+            "ungrounded": ungrounded, "stale_claims": stale_claims}
+
+
+def combine(scenario: dict, det: dict, judge: dict | None) -> dict:
+    n_points = len(scenario["expected"])
+    pts = {int(p.get("n", 0)): p for p in (judge or {}).get("points", []) if isinstance(p, dict)}
+    score = 0.0
+    for n in range(1, n_points + 1):
+        p = pts.get(n, {})
+        if p.get("covered"):
+            score += 1.0 if p.get("section_ok", True) else 0.5
+    accuracy = score / n_points if n_points else 1.0
+    unsupported = {str(i.get("id")) for i in (judge or {}).get("items", [])
+                   if isinstance(i, dict) and i.get("supported") is False}
+    claim_ids = {c["id"] for c in det["claims"]}
+    bad = det["ungrounded"] | (unsupported & claim_ids)
+    n_claims = len(claim_ids)
+    halluc = len(bad) / n_claims if n_claims else 0.0
+    quality = 0.6 * accuracy + 0.2 * det["citation_recall"] + 0.2 * (1 - halluc)
+    return {"accuracy": round(accuracy, 4), "citation_recall": round(det["citation_recall"], 4),
+            "hallucination_rate": round(halluc, 4), "claims": n_claims, "bad_claims": len(bad),
+            "stale_claims": det["stale_claims"], "quality": round(quality, 4)}
+
+
+def raw_draft_grounding(trace: dict, pages: dict) -> tuple[int, int]:
+    """(claims, ungrounded) in the model's draft BEFORE verification - shows what the verifier removes."""
+    raw, labels = trace.get("raw_draft", {}), trace.get("labels", {})
+    total = bad = 0
+    for it in (raw.get("plan") or []) + (raw.get("not_allowed") or []):
+        if not isinstance(it, dict):
+            continue
+        total += 1
+        ok = False
+        for c in it.get("citations") or []:
+            lab = labels.get(str(c.get("chunk", "")).strip("[] "))
+            if lab and find_quote(str(c.get("quote", "")), pages.get((lab["doc"], lab["page"]), "")):
+                ok = True
+        bad += 0 if ok else 1
+    return total, bad

@@ -152,3 +152,15 @@ async def test_api_30_parallel_global_cap_never_exceeded(index, models_yaml, tmp
     assert codes <= {200, 402} and 402 in codes
     assert rt.ledger.spent_usd <= 0.3 + 1e-9
     assert rt.ledger.reserved_usd == pytest.approx(0, abs=1e-9)
+
+
+async def test_eval_runner_end_to_end(index, models_yaml, tmp_path):
+    from eval.runner import evaluate, load_scenarios
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM(hallucinate=True))
+    scenarios = load_scenarios(ROOT / "eval/scenarios.jsonl")[:3]
+    summary = await evaluate(rt, scenarios, ["big"], concurrency=3)
+    assert summary.n == 3 and summary.ok == 3
+    assert 0 < summary.accuracy < 1             # fake judge covers odd-numbered points only
+    assert summary.raw_hallucination_rate > 0   # the invented claim is in the raw draft...
+    assert summary.hallucination_rate == 0      # ...and removed by the verifier
+    assert summary.cost_per_answer > 0 and summary.p95_latency_ms >= summary.p50_latency_ms

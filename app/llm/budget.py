@@ -31,6 +31,7 @@ class CallRecord:
     input_tokens: int
     output_tokens: int
     cached: bool = False
+    latency_ms: float = 0.0
 
 
 @dataclass
@@ -98,14 +99,14 @@ class BudgetLedger:
             return Reservation(amount, req)
 
     async def commit(self, res: Reservation, cost: float, input_tokens: int, output_tokens: int,
-                     step: str, model_id: str) -> None:
+                     step: str, model_id: str, latency_ms: float = 0.0) -> None:
         async with self._lock:
             self._settle(res)
             req = res.request
             req.spent_usd += cost
             req.input_tokens += input_tokens
             req.output_tokens += output_tokens
-            req.calls.append(CallRecord(step, model_id, cost, input_tokens, output_tokens))
+            req.calls.append(CallRecord(step, model_id, cost, input_tokens, output_tokens, latency_ms=latency_ms))
             self.spent_usd += cost
             self.input_tokens += input_tokens
             self.output_tokens += output_tokens
@@ -117,10 +118,12 @@ class BudgetLedger:
             self._settle(res)
 
     async def record_cached(self, req: RequestBudget, step: str, model_id: str,
-                            input_tokens: int, output_tokens: int, cost: float) -> None:
-        """A cache hit costs nothing now; we still record what it *would* cost for reporting."""
+                            input_tokens: int, output_tokens: int, cost: float, latency_ms: float = 0.0) -> None:
+        """A cache hit costs nothing now; we still record what it *would* cost (and how long the
+        original call took) so optimizer reports stay comparable."""
         async with self._lock:
-            req.calls.append(CallRecord(step, model_id, cost, input_tokens, output_tokens, cached=True))
+            req.calls.append(CallRecord(step, model_id, cost, input_tokens, output_tokens, cached=True,
+                                        latency_ms=latency_ms))
 
     def _settle(self, res: Reservation) -> None:
         if res.done:

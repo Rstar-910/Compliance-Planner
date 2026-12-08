@@ -156,6 +156,11 @@ class Planner:
                 "raw_draft": raw_draft,
                 "labels": {k: {"doc": r.chunk.doc, "page": r.chunk.page} for k, r in labels.items()},
                 "nominal_cost_usd": sum(c.cost_usd for c in budget.calls),
+                # wall time plus the original duration of calls served from cache
+                "nominal_latency_ms": round((time.perf_counter() - t0) * 1000
+                                            + sum(c.latency_ms for c in budget.calls if c.cached), 1),
+                "calls": [{"step": c.step.split(":")[0], "model": c.model_id, "in": c.input_tokens,
+                           "out": c.output_tokens, "cached": c.cached} for c in budget.calls],
                 "dropped": stats.get("dropped", []),
             }
         return result
