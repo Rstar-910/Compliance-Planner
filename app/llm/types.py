@@ -1,0 +1,103 @@
+"""Shared request/response types and the error hierarchy for the LLM layer."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class ChatRequest:
+    messages: list[dict]          # [{"role": "system"|"user"|"assistant", "content": str}]
+    max_tokens: int = 2048
+    json_mode: bool = True
+    temperature: float | None = None  # None -> model config default
+
+    def estimate_input_tokens(self) -> int:
+        # Conservative (over-)estimate: ~3 chars per token plus per-message overhead.
+        # Over-estimating means budget reservations are never too small.
+        chars = sum(len(m["content"]) for m in self.messages)
+        return int(chars / 3) + 8 * len(self.messages) + 16
+
+
+@dataclass
+class ChatResult:
+    text: str
+    input_tokens: int
+    output_tokens: int
+    model_id: str
+    cost_usd: float = 0.0
+    latency_ms: float = 0.0
+    cached: bool = False
+    attempts: list[str] = field(default_factory=list)  # e.g. ["m1:rate_limited", "m2:ok"]
+
+
+class LLMError(Exception):
+    """Base class. `retryable` errors are retried on the same model, then fall back."""
+    retryable = False
+    kind = "upstream_error"
+
+
+class RateLimitError(LLMError):
+    retryable = True
+    kind = "rate_limited"
+
+    def __init__(self, msg: str, retry_after: float | None = None):
+        super().__init__(msg)
+        self.retry_after = retry_after
+
+
+class ProviderError(LLMError):
+    """5xx, overloaded, connection reset, malformed response..."""
+    retryable = True
+    kind = "upstream_error"
+
+    def __init__(self, msg: str, status: int | None = None):
+        super().__init__(msg)
+        self.status = status
+
+
+class LLMTimeout(LLMError):
+    retryable = True
+    kind = "timeout"
+
+
+class BadRequestError(LLMError):
+    """4xx other than 429 - retrying the same model won't help; try the next one."""
+    kind = "bad_request"
+
+
+class AuthError(BadRequestError):
+    kind = "auth_error"
+
+
+class ModelUnavailable(LLMError):
+    kind = "unavailable"
+
+
+class BudgetExceeded(Exception):
+    def __init__(self, scope: str, needed: float, remaining: float):
+        self.scope = scope  # "request" or "total"
+        self.needed = needed
+        self.remaining = remaining
+        super().__init__(
+            f"{scope} budget would be exceeded: next call may cost up to ${needed:.5f}, "
+            f"only ${max(remaining, 0):.5f} remains"
+        )
+
+
+class AllModelsFailed(Exception):
+    """Every model in a step's chain failed. `kind` summarises why (for HTTP mapping)."""
+
+    def __init__(self, step: str, errors: list[tuple[str, BaseException]]):
+        self.step = step
+        self.errors = errors
+        kinds = {getattr(e, "kind", "budget" if isinstance(e, BudgetExceeded) else "error") for _, e in errors}
+        if kinds and kinds <= {"budget"}:
+            self.kind = "budget_exceeded"
+        elif kinds and kinds <= {"rate_limited", "unavailable", "circuit_open"}:
+            self.kind = "rate_limited" if "rate_limited" in kinds else "upstream_unavailable"
+        elif kinds and kinds <= {"timeout", "unavailable", "circuit_open"}:
+            self.kind = "timeout" if "timeout" in kinds else "upstream_unavailable"
+        else:
+            self.kind = "upstream_unavailable"
+        detail = "; ".join(f"{m}: {type(e).__name__}: {e}" for m, e in errors[-6:])
+        super().__init__(f"all models failed for step '{step}' ({detail})")

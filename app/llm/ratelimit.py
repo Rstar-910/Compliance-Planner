@@ -1,0 +1,78 @@
+"""Per-model client-side rate limiter (requests/minute and tokens/minute).
+
+Sliding window over the last `window_s` seconds. Callers reserve an *estimated* token count
+before the call and reconcile it with the real count afterwards. Waiters are served in
+FIFO order (asyncio.Lock is fair), so a burst of 25+ requests is smoothed into the
+configured limits instead of tripping provider 429s.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from collections import deque
+
+
+class _Event:
+    __slots__ = ("t", "tokens")
+
+    def __init__(self, t: float, tokens: int):
+        self.t = t
+        self.tokens = tokens
+
+
+class RateLimiter:
+    def __init__(self, rpm: int, tpm: int, window_s: float = 60.0, clock=time.monotonic):
+        self.rpm = max(1, rpm)
+        self.tpm = max(1, tpm)
+        self.window_s = window_s
+        self._clock = clock
+        self._events: deque[_Event] = deque()
+        self._lock = asyncio.Lock()
+        self._paused_until = 0.0
+
+    def _prune(self, now: float) -> None:
+        while self._events and now - self._events[0].t >= self.window_s:
+            self._events.popleft()
+
+    def _wait_time(self, now: float, tokens: int) -> float:
+        self._prune(now)
+        if now < self._paused_until:
+            return self._paused_until - now
+        if len(self._events) >= self.rpm:
+            return self._events[0].t + self.window_s - now
+        used = sum(e.tokens for e in self._events)
+        # A single call larger than the whole TPM budget is allowed only into an empty window.
+        if used + tokens > self.tpm and self._events:
+            # Wait until enough old events expire to make room.
+            need = used + tokens - self.tpm
+            freed = 0
+            for e in self._events:
+                freed += e.tokens
+                if freed >= need:
+                    return e.t + self.window_s - now
+            return self._events[-1].t + self.window_s - now
+        return 0.0
+
+    async def acquire(self, tokens: int) -> _Event:
+        """Block until the call fits in both windows; returns a handle for reconcile()."""
+        async with self._lock:  # holding the lock while sleeping keeps strict FIFO order
+            while True:
+                now = self._clock()
+                wait = self._wait_time(now, tokens)
+                if wait <= 0:
+                    ev = _Event(now, tokens)
+                    self._events.append(ev)
+                    return ev
+                await asyncio.sleep(min(wait, 5.0) + 0.001)
+
+    def reconcile(self, ev: _Event, actual_tokens: int) -> None:
+        ev.tokens = actual_tokens
+
+    def pause(self, seconds: float) -> None:
+        """Provider said 429: stop sending to this model for `seconds`."""
+        self._paused_until = max(self._paused_until, self._clock() + seconds)
+
+    # -- introspection for tests / metrics
+    def window_usage(self) -> tuple[int, int]:
+        self._prune(self._clock())
+        return len(self._events), sum(e.tokens for e in self._events)

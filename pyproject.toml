@@ -1,0 +1,39 @@
+[project]
+name = "compliance-planner"
+version = "0.1.0"
+description = "Compliance Planner for SEBI/NSE algo-trading rules (engineering exercise, not legal advice)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "httpx>=0.27",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+    "pymupdf>=1.24",
+    "python-docx>=1.1",
+    "rank-bm25>=0.2.2",
+    "fastembed>=0.4",
+    "numpy>=1.26",
+    "rapidfuzz>=3.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "respx>=0.21"]
+
+[project.scripts]
+ingest = "app.cli:ingest_main"
+optimize = "app.cli:optimize_main"
+evaluate = "app.cli:evaluate_main"
+serve = "app.cli:serve_main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*", "eval*", "optimize*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

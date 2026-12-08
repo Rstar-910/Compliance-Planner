@@ -1,0 +1,149 @@
+"""Cost accounting that never overspends, even under parallel load.
+
+Protocol for every model call:
+  1. reserve(worst_case_cost)   - checked against BOTH the request cap and the global budget,
+                                  counting money already reserved by in-flight calls.
+                                  Raises BudgetExceeded before any money is spent.
+  2. make the call
+  3. commit(actual_cost, tokens) or release() if the provider did not bill us.
+
+All mutations happen under one asyncio.Lock, so totals stay exact with any number of
+concurrent requests. Global spend is persisted to SQLite so a restart doesn't reset it.
+(The service runs as a single async worker; multi-process would need the lock in the DB.)
+"""
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from app.llm.types import BudgetExceeded
+
+_EPS = 1e-12
+
+
+@dataclass
+class CallRecord:
+    step: str
+    model_id: str
+    cost_usd: float
+    input_tokens: int
+    output_tokens: int
+    cached: bool = False
+
+
+@dataclass
+class RequestBudget:
+    """Per-request accumulator. Owned by one request; mutated only via the ledger lock."""
+    cap_usd: float | None
+    spent_usd: float = 0.0
+    reserved_usd: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    calls: list[CallRecord] = field(default_factory=list)
+
+    @property
+    def remaining(self) -> float:
+        if self.cap_usd is None:
+            return float("inf")
+        return self.cap_usd - self.spent_usd - self.reserved_usd
+
+
+@dataclass
+class Reservation:
+    amount: float
+    request: RequestBudget
+    done: bool = False
+
+
+class BudgetLedger:
+    def __init__(self, total_usd: float | None, persist_path: Path | None = None):
+        self.total_usd = total_usd
+        self.spent_usd = 0.0
+        self.reserved_usd = 0.0
+        self.input_tokens = 0
+        self.output_tokens = 0
+        self.calls = 0
+        self._lock = asyncio.Lock()
+        self._db: sqlite3.Connection | None = None
+        if persist_path is not None:
+            persist_path.parent.mkdir(parents=True, exist_ok=True)
+            self._db = sqlite3.connect(persist_path, check_same_thread=False)
+            self._db.execute(
+                "CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY CHECK (id = 1), "
+                "spent REAL, input_tokens INTEGER, output_tokens INTEGER, calls INTEGER)"
+            )
+            row = self._db.execute("SELECT spent, input_tokens, output_tokens, calls FROM ledger").fetchone()
+            if row:
+                self.spent_usd, self.input_tokens, self.output_tokens, self.calls = row
+            else:
+                self._db.execute("INSERT INTO ledger VALUES (1, 0, 0, 0, 0)")
+                self._db.commit()
+
+    @property
+    def remaining(self) -> float:
+        if self.total_usd is None:
+            return float("inf")
+        return self.total_usd - self.spent_usd - self.reserved_usd
+
+    async def reserve(self, amount: float, req: RequestBudget) -> Reservation:
+        async with self._lock:
+            if amount > req.remaining + _EPS:
+                raise BudgetExceeded("request", amount, req.remaining)
+            if amount > self.remaining + _EPS:
+                raise BudgetExceeded("total", amount, self.remaining)
+            req.reserved_usd += amount
+            self.reserved_usd += amount
+            return Reservation(amount, req)
+
+    async def commit(self, res: Reservation, cost: float, input_tokens: int, output_tokens: int,
+                     step: str, model_id: str) -> None:
+        async with self._lock:
+            self._settle(res)
+            req = res.request
+            req.spent_usd += cost
+            req.input_tokens += input_tokens
+            req.output_tokens += output_tokens
+            req.calls.append(CallRecord(step, model_id, cost, input_tokens, output_tokens))
+            self.spent_usd += cost
+            self.input_tokens += input_tokens
+            self.output_tokens += output_tokens
+            self.calls += 1
+            self._persist()
+
+    async def release(self, res: Reservation) -> None:
+        async with self._lock:
+            self._settle(res)
+
+    async def record_cached(self, req: RequestBudget, step: str, model_id: str,
+                            input_tokens: int, output_tokens: int, cost: float) -> None:
+        """A cache hit costs nothing now; we still record what it *would* cost for reporting."""
+        async with self._lock:
+            req.calls.append(CallRecord(step, model_id, cost, input_tokens, output_tokens, cached=True))
+
+    def _settle(self, res: Reservation) -> None:
+        if res.done:
+            return
+        res.done = True
+        res.request.reserved_usd -= res.amount
+        self.reserved_usd -= res.amount
+
+    def _persist(self) -> None:
+        if self._db is not None:
+            self._db.execute(
+                "UPDATE ledger SET spent=?, input_tokens=?, output_tokens=?, calls=? WHERE id=1",
+                (self.spent_usd, self.input_tokens, self.output_tokens, self.calls),
+            )
+            self._db.commit()
+
+    def snapshot(self) -> dict:
+        return {
+            "total_budget_usd": self.total_usd,
+            "spent_usd": round(self.spent_usd, 6),
+            "reserved_usd": round(self.reserved_usd, 6),
+            "remaining_usd": None if self.total_usd is None else round(self.remaining, 6),
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "calls": self.calls,
+        }

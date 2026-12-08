@@ -1,0 +1,159 @@
+"""Configuration: model registry (models.yaml), pipeline settings, selected models, env vars.
+
+Everything that changes between deployments lives in YAML or environment variables, so
+adding or swapping a model never needs a code change.
+"""
+from __future__ import annotations
+
+import os
+import re
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, Field
+
+ROOT = Path(__file__).resolve().parent.parent
+
+_ENV_PATTERN = re.compile(r"\$\{([A-Z0-9_]+)(?::-([^}]*))?\}")
+
+
+def _expand_env(value):
+    """Expand ${VAR} / ${VAR:-default} inside YAML strings (e.g. an Ollama host for Docker)."""
+    if isinstance(value, str):
+        return _ENV_PATTERN.sub(lambda m: os.environ.get(m.group(1), m.group(2) or ""), value)
+    if isinstance(value, list):
+        return [_expand_env(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _expand_env(v) for k, v in value.items()}
+    return value
+
+
+class Price(BaseModel):
+    input: float = 0.0   # USD per million input tokens
+    output: float = 0.0  # USD per million output tokens
+
+
+class Limits(BaseModel):
+    requests_per_minute: int = 60
+    tokens_per_minute: int = 100_000
+    max_concurrency: int | None = None  # optional cap on in-flight calls (useful for local models)
+
+
+class ModelConfig(BaseModel):
+    id: str
+    api: Literal["openai", "anthropic"]
+    base_url: str
+    api_key_env: str | None = None
+    model: str
+    price_per_million_tokens: Price = Field(default_factory=Price)
+    limits: Limits = Field(default_factory=Limits)
+    # Optional knobs (all have safe defaults):
+    timeout_s: float = 60.0
+    max_output_tokens: int = 4096
+    json_mode: bool = True                 # send response_format=json_object (OpenAI API only)
+    max_tokens_param: str = "max_tokens"   # some OpenAI models want "max_completion_tokens"
+    temperature: float | None = 0.0
+    extra_body: dict = Field(default_factory=dict)  # merged into the request body
+
+    @property
+    def api_key(self) -> str | None:
+        return os.environ.get(self.api_key_env) if self.api_key_env else None
+
+    @property
+    def available(self) -> bool:
+        """A model whose key env var is configured but unset is skipped, not fatal."""
+        return self.api_key_env is None or bool(self.api_key)
+
+    def cost(self, input_tokens: float, output_tokens: float) -> float:
+        p = self.price_per_million_tokens
+        return (input_tokens * p.input + output_tokens * p.output) / 1_000_000
+
+
+class StepSelection(BaseModel):
+    model: str
+    fallbacks: list[str] = Field(default_factory=list)
+
+    @property
+    def chain(self) -> list[str]:
+        return [self.model] + [m for m in self.fallbacks if m != self.model]
+
+
+class Settings(BaseModel):
+    models_path: Path
+    selected_path: Path
+    pipeline_path: Path
+    docs_dir: Path
+    index_dir: Path
+    ledger_path: Path
+    budget_total_usd: float
+    max_cost_per_request_usd: float
+    request_timeout_s: float
+    max_attempts: int
+    breaker_failures: int
+    breaker_cooldown_s: float
+
+
+def _path(env: str, default: str) -> Path:
+    p = Path(os.environ.get(env, default))
+    return p if p.is_absolute() else ROOT / p
+
+
+def load_settings() -> Settings:
+    return Settings(
+        models_path=_path("MODELS_CONFIG", "config/models.yaml"),
+        selected_path=_path("SELECTED_CONFIG", "config/selected.yaml"),
+        pipeline_path=_path("PIPELINE_CONFIG", "config/pipeline.yaml"),
+        docs_dir=_path("DOCS_DIR", "documents"),
+        index_dir=_path("INDEX_DIR", "data/index"),
+        ledger_path=_path("LEDGER_PATH", "data/ledger.sqlite"),
+        budget_total_usd=float(os.environ.get("BUDGET_TOTAL_USD", "10")),
+        max_cost_per_request_usd=float(os.environ.get("MAX_COST_PER_REQUEST_USD", "0.10")),
+        request_timeout_s=float(os.environ.get("REQUEST_TIMEOUT_S", "180")),
+        max_attempts=int(os.environ.get("LLM_MAX_ATTEMPTS", "3")),
+        breaker_failures=int(os.environ.get("BREAKER_FAILURES", "5")),
+        breaker_cooldown_s=float(os.environ.get("BREAKER_COOLDOWN_S", "30")),
+    )
+
+
+def load_yaml(path: Path) -> dict:
+    with open(path) as f:
+        return _expand_env(yaml.safe_load(f) or {})
+
+
+def load_models(path: Path) -> dict[str, ModelConfig]:
+    data = load_yaml(path)
+    models = [ModelConfig(**m) for m in data.get("models", [])]
+    ids = [m.id for m in models]
+    if len(ids) != len(set(ids)):
+        raise ValueError(f"duplicate model ids in {path}")
+    if not models:
+        raise ValueError(f"no models configured in {path}")
+    return {m.id: m for m in models}
+
+
+def load_pipeline(path: Path) -> dict:
+    return load_yaml(path)
+
+
+def load_selection(path: Path, models: dict[str, ModelConfig], steps: list[str]) -> dict[str, StepSelection]:
+    """Per-step model chains. Falls back to config order when optimize hasn't run yet,
+    and drops ids that are no longer in models.yaml so a changed model set never crashes."""
+    raw = load_yaml(path).get("steps", {}) if path.exists() else {}
+    default_chain = list(models)
+    out: dict[str, StepSelection] = {}
+    for step in steps:
+        sel = raw.get(step)
+        chain = []
+        if sel:
+            chain = [m for m in [sel.get("model"), *sel.get("fallbacks", [])] if m in models]
+        # Any configured model not in the chain is appended as a last-resort fallback.
+        chain += [m for m in default_chain if m not in chain]
+        out[step] = StepSelection(model=chain[0], fallbacks=chain[1:])
+    return out
+
+
+@lru_cache
+def settings() -> Settings:
+    return load_settings()
