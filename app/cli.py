@@ -1,0 +1,165 @@
+"""Console scripts: ingest, serve, evaluate, optimize."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+import sys
+from pathlib import Path
+
+from app.config import ROOT, StepSelection, load_models, load_pipeline, settings
+from app.llm.budget import BudgetLedger
+from app.llm.router import ResponseCache
+from app.llm.types import BudgetExceeded
+
+log = logging.getLogger("cli")
+
+
+def _setup_logging():
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
+                        format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    for noisy in ("httpx", "httpcore", "huggingface_hub"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def _strongest(models) -> str:
+    avail = [m for m, c in models.items() if c.available]
+    if not avail:
+        sys.exit("error: no model in models.yaml has its API key set (see .env.example)")
+    p = lambda m: models[m].price_per_million_tokens
+    return max(avail, key=lambda m: p(m).input + 3 * p(m).output)
+
+
+def _judge_chain(models, judge: str | None) -> list[str]:
+    first = judge or _strongest(models)
+    if first not in models:
+        sys.exit(f"error: judge model '{first}' is not in models.yaml")
+    p = lambda m: models[m].price_per_million_tokens
+    rest = sorted((m for m in models if m != first), key=lambda m: -(p(m).input + 3 * p(m).output))
+    return [first] + rest
+
+
+# ---------------------------------------------------------------- ingest
+def ingest_main():
+    _setup_logging()
+    from app.ingest.index import build_index
+    s = settings()
+    meta = build_index(s.docs_dir, s.index_dir)
+    print(f"indexed {len(meta['files'])} documents into {meta['n_chunks']} chunks at {s.index_dir}")
+
+
+# ---------------------------------------------------------------- serve
+def serve_main():
+    import uvicorn
+    uvicorn.run("app.api:app", host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("PORT", "8000")),
+                workers=1)
+
+
+# ---------------------------------------------------------------- evaluate
+def evaluate_main():
+    _setup_logging()
+    ap = argparse.ArgumentParser(description="Run the planner on the eval set and score it.")
+    ap.add_argument("--eval", default="eval/scenarios.jsonl")
+    ap.add_argument("--out", default="reports/eval.csv")
+    ap.add_argument("--limit", type=int, default=0, help="only the first N scenarios")
+    ap.add_argument("--judge", default=None, help="model id used as judge (default: strongest available)")
+    ap.add_argument("--budget-usd", type=float, default=float(os.environ.get("EVAL_BUDGET_USD", "3")),
+                    help="hard cap on money this run may spend (pipeline + judge)")
+    ap.add_argument("--concurrency", type=int, default=4)
+    ap.add_argument("--cache", action="store_true", help="reuse cached model responses (latency then nominal)")
+    args = ap.parse_args()
+
+    from app.runtime import build_runtime
+    from eval.runner import evaluate, load_scenarios, write_results_csv
+
+    s = settings()
+    scenarios = load_scenarios(ROOT / args.eval)
+    if args.limit:
+        scenarios = scenarios[: args.limit]
+    cache = ResponseCache(ROOT / "reports/cache/llm_cache.jsonl") if args.cache else None
+    rt = build_runtime(s, ledger=BudgetLedger(args.budget_usd), cache=cache)
+    judge_chain = _judge_chain(rt.router.models, args.judge)
+
+    async def go():
+        try:
+            return await evaluate(rt, scenarios, judge_chain, concurrency=args.concurrency,
+                                  per_answer_cap=s.max_cost_per_request_usd)
+        finally:
+            await rt.router.aclose()
+
+    try:
+        summary = asyncio.run(go())
+    except BudgetExceeded as e:
+        sys.exit(f"evaluation stopped: {e}")
+    out = ROOT / args.out
+    write_results_csv(out, summary)
+    row = summary.row()
+    row["models"] = {k: v.chain[:1] for k, v in rt.planner.selection.items()}
+    row["judge"] = judge_chain[0]
+    row["eval_spend_usd"] = round(rt.ledger.spent_usd, 6)
+    (out.with_suffix(".summary.json")).write_text(json.dumps(row, indent=2))
+    print(json.dumps(row, indent=2))
+    print(f"per-scenario results: {out}")
+
+
+# ---------------------------------------------------------------- optimize
+def optimize_main():
+    _setup_logging()
+    ap = argparse.ArgumentParser(description="Search the cheapest model per step that meets a quality bar.")
+    ap.add_argument("--eval", default="eval/scenarios.jsonl")
+    ap.add_argument("--min-quality", type=float, default=0.8)
+    ap.add_argument("--budget-usd", type=float, default=5.0, help="hard cap on money the search may spend")
+    ap.add_argument("--judge", default=None)
+    ap.add_argument("--dev-size", type=int, default=6)
+    ap.add_argument("--concurrency", type=int, default=4)
+    ap.add_argument("--selected-out", default="config/selected.yaml")
+    ap.add_argument("--report", default="reports/optimize.csv")
+    ap.add_argument("--no-cache", action="store_true")
+    args = ap.parse_args()
+
+    from app.pipeline.planner import STEPS
+    from app.runtime import build_runtime
+    from eval.runner import evaluate, load_scenarios
+    from optimize.search import ModelSearch, write_report, write_selected
+
+    s = settings()
+    scenarios = load_scenarios(ROOT / args.eval)
+    ledger = BudgetLedger(args.budget_usd)
+    cache = None if args.no_cache else ResponseCache(ROOT / "reports/cache/llm_cache.jsonl")
+    rt = build_runtime(s, ledger=ledger, cache=cache)
+    models = rt.router.models
+    judge_chain = _judge_chain(models, args.judge)
+    optional = {k for k, v in load_pipeline(s.pipeline_path).get("steps", {}).items() if v.get("optional")}
+
+    async def eval_fn(combo: dict[str, str], subset: list[dict]):
+        # No fallbacks while measuring: a failing model must count as a failure, not be hidden.
+        selection = {step: StepSelection(model=m) for step, m in combo.items()}
+        return await evaluate(rt, subset, judge_chain, selection=selection, concurrency=args.concurrency,
+                              per_answer_cap=None)
+
+    search = ModelSearch(models, STEPS, optional, eval_fn, spent=lambda: ledger.spent_usd,
+                         budget_usd=args.budget_usd, min_quality=args.min_quality, dev_size=args.dev_size)
+
+    async def go():
+        try:
+            return await search.run(scenarios)
+        finally:
+            await rt.router.aclose()
+
+    result = asyncio.run(go())
+    selection = search.fallbacks(result.selected)
+    ref = next((t for t in search.trials if t.status == "reference"), None)
+    chosen = next((t for t in reversed(search.trials) if t.stage == "full" and t.combo == result.selected), ref)
+    meta = {"min_quality": args.min_quality, "met_bar": result.met_bar, "judge": judge_chain[0],
+            "search_spend_usd": round(ledger.spent_usd, 6),
+            "reference_cost_per_answer": ref.cost_per_answer if ref else None,
+            "selected_cost_per_answer": chosen.cost_per_answer if chosen else None,
+            "selected_quality": chosen.quality if chosen else None}
+    write_selected(ROOT / args.selected_out, selection, meta)
+    write_report(ROOT / args.report, search.trials, STEPS)
+    print(json.dumps({"selected": result.selected, **meta}, indent=2))
+    print(f"wrote {args.selected_out} and {args.report} ({len(search.trials)} rows)")
+    if not result.met_bar:
+        sys.exit(2)

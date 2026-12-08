@@ -1,0 +1,102 @@
+"""Optimizer search logic on a synthetic model set (quality is a known function of the models)."""
+import pytest
+
+from app.config import Limits, ModelConfig, Price
+from app.llm.types import BudgetExceeded
+from eval.runner import ScenarioResult, summarize
+from optimize.search import ModelSearch, stratified_dev_slice
+
+STEPS = ["analyze", "draft", "verify"]
+
+
+def model(id_, price):
+    return ModelConfig(id=id_, api="openai", base_url="http://x/v1", model=id_,
+                       price_per_million_tokens=Price(input=price, output=price * 4), limits=Limits())
+
+
+MODELS = {m.id: m for m in [model("tiny", 0.05), model("small", 0.2), model("mid", 1.0), model("big", 5.0)]}
+STRENGTH = {"tiny": 0.2, "small": 0.6, "mid": 0.9, "big": 1.0, "skip": 0.95}
+SCENARIOS = [{"id": f"s{i}", "tags": [["plan", "not_allowed", "unsettled", "amended"][i % 4]], "scenario": "x",
+              "expected": []} for i in range(20)]
+
+
+class FakeEval:
+    """Quality: draft dominates, analyze matters a little, verify (or skip) barely."""
+
+    def __init__(self, ledger_spend_per_answer=0.0, budget_error_after=None):
+        self.calls = []
+        self.spent = 0.0
+        self.per_answer = ledger_spend_per_answer
+        self.budget_error_after = budget_error_after
+        self.cache = set()
+
+    async def __call__(self, combo, subset):
+        self.calls.append((dict(combo), len(subset)))
+        if self.budget_error_after is not None and len(self.calls) > self.budget_error_after:
+            raise BudgetExceeded("total", 1, 0)
+        q = 0.6 * STRENGTH[combo["draft"]] + 0.3 * STRENGTH[combo["analyze"]] + 0.1 * STRENGTH[combo["verify"]]
+        results = []
+        for s in subset:
+            key = (tuple(sorted(combo.items())), s["id"])
+            if key not in self.cache:          # mimic the response cache: only new answers cost money
+                self.cache.add(key)
+                self.spent += self.per_answer
+            calls = [{"step": st, "model": m, "in": 3000 if st == "draft" else 800, "out": 600, "cached": False}
+                     for st, m in combo.items() if m != "skip"]
+            cost = sum(MODELS[c["model"]].cost(c["in"], c["out"]) for c in calls)
+            results.append(ScenarioResult(s["id"], True, quality=q, accuracy=q, cost_usd=cost,
+                                          latency_ms=1000, calls=calls, judge_cost_usd=0.001))
+        return summarize(results)
+
+
+async def test_finds_cheapest_combo_meeting_bar():
+    fe = FakeEval()
+    search = ModelSearch(MODELS, STEPS, {"verify"}, fe, spent=lambda: fe.spent, budget_usd=100, min_quality=0.85)
+    res = await search.run(SCENARIOS)
+    assert res.met_bar
+    # draft needs >= mid; analyze can drop to... q = .6*.9 + .3*s_a + .1*s_v >= .85 -> analyze mid, verify skip/tiny
+    assert res.selected["draft"] == "mid"
+    q = 0.6 * STRENGTH[res.selected["draft"]] + 0.3 * STRENGTH[res.selected["analyze"]] + 0.1 * STRENGTH[res.selected["verify"]]
+    assert q >= 0.85
+    statuses = {t.status for t in search.trials}
+    assert "reference" in statuses and "pruned" in statuses and "passed" in statuses
+    # far fewer evaluations than the 4*4*5 = 80 combinations
+    assert len(fe.calls) < 20
+
+
+async def test_stops_cleanly_when_budget_runs_out():
+    fe = FakeEval(budget_error_after=2)
+    search = ModelSearch(MODELS, STEPS, {"verify"}, fe, spent=lambda: fe.spent, budget_usd=100, min_quality=0.85)
+    res = await search.run(SCENARIOS)
+    assert any(t.status == "budget_exhausted" for t in search.trials)
+    assert res.selected  # best validated combo so far (the reference) is kept
+
+
+async def test_skips_candidates_that_would_exceed_budget():
+    fe = FakeEval(ledger_spend_per_answer=0.01)
+    # reference costs 20 * 0.01 = 0.2; leave almost nothing for the rest
+    search = ModelSearch(MODELS, STEPS, {"verify"}, fe, spent=lambda: fe.spent, budget_usd=0.2001, min_quality=0.85)
+    await search.run(SCENARIOS)
+    assert any(t.status == "skipped_budget" for t in search.trials)
+    assert fe.spent <= 0.2001 + 1e-9
+
+
+async def test_reference_below_bar_is_reported():
+    fe = FakeEval()
+    search = ModelSearch(MODELS, STEPS, {"verify"}, fe, spent=lambda: fe.spent, budget_usd=100, min_quality=1.01)
+    res = await search.run(SCENARIOS)
+    assert not res.met_bar and res.selected == {s: "big" for s in STEPS}
+
+
+def test_dev_slice_is_stratified():
+    dev = stratified_dev_slice(SCENARIOS, 6)
+    assert len(dev) == 6 and {d["tags"][0] for d in dev} == {"plan", "not_allowed", "unsettled", "amended"}
+
+
+def test_fallbacks_order_by_observed_quality():
+    fe = FakeEval()
+    search = ModelSearch(MODELS, STEPS, {"verify"}, fe, spent=lambda: 0, budget_usd=100, min_quality=0.85)
+    import asyncio
+    res = asyncio.run(search.run(SCENARIOS))
+    sel = search.fallbacks(res.selected)
+    assert sel["draft"].model == res.selected["draft"] and sel["draft"].fallbacks[0] == "big"
