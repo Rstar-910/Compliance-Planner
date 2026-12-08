@@ -1,0 +1,121 @@
+"""Build and load the hybrid (BM25 + dense) index.
+
+Built once (`ingest`, run at Docker build time) and stored in data/index/:
+  chunks.jsonl  - chunk records (id, doc, page, clause, text)
+  pages.jsonl   - full page text, used to verify quotes against the whole cited page
+  emb.npy       - L2-normalised dense vectors (fastembed, local ONNX - no API key needed)
+  meta.json     - embedding model + source file hashes (to detect stale indexes)
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+from pathlib import Path
+
+import numpy as np
+import yaml
+from rank_bm25 import BM25Okapi
+
+from app.ingest.chunk import Chunk, chunk_pages
+from app.ingest.extract import extract
+
+log = logging.getLogger("index")
+
+EMBED_MODEL = "BAAI/bge-small-en-v1.5"
+_STOP = set("""a an the of to in for on and or is are be by with as at from that this which shall
+such any all it its their them they will may can not no under per than other into""".split())
+
+
+def tokenize(text: str) -> list[str]:
+    return [t for t in re.findall(r"[a-z0-9]+(?:\.[0-9]+)*", text.lower()) if t not in _STOP]
+
+
+def _embedder():
+    from fastembed import TextEmbedding
+    return TextEmbedding(model_name=EMBED_MODEL)
+
+
+def _file_hash(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()[:16]
+
+
+def load_registry(docs_dir: Path) -> dict[str, dict]:
+    path = docs_dir / "registry.yaml"
+    if not path.exists():
+        return {}
+    data = yaml.safe_load(path.read_text())
+    return {d["file"]: d for d in data.get("documents", [])}
+
+
+def build_index(docs_dir: Path, out_dir: Path) -> dict:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    files = sorted(p for p in docs_dir.iterdir() if p.suffix.lower() in (".pdf", ".docx"))
+    chunks: list[Chunk] = []
+    pages_out = []
+    for f in files:
+        pages = extract(f)
+        doc_no = f.name.split("_")[0]
+        chunks += chunk_pages(pages, doc_no)
+        pages_out += [{"doc": p.doc, "page": p.page, "text": p.text} for p in pages]
+        log.info("%s: %d pages", f.name, len(pages))
+    registry = load_registry(docs_dir)
+    texts = [_embed_text(c, registry) for c in chunks]
+    emb = np.array(list(_embedder().embed(texts, batch_size=64)), dtype=np.float32)
+    emb /= np.linalg.norm(emb, axis=1, keepdims=True) + 1e-9
+    np.save(out_dir / "emb.npy", emb)
+    with open(out_dir / "chunks.jsonl", "w") as f:
+        for c in chunks:
+            f.write(json.dumps(c.to_dict()) + "\n")
+    with open(out_dir / "pages.jsonl", "w") as f:
+        for p in pages_out:
+            f.write(json.dumps(p) + "\n")
+    meta = {"embed_model": EMBED_MODEL, "n_chunks": len(chunks),
+            "files": {f.name: _file_hash(f) for f in files}}
+    (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
+    return meta
+
+
+def _embed_text(c: Chunk, registry: dict) -> str:
+    title = registry.get(c.doc, {}).get("title", c.doc)
+    return f"{title}\n{c.text}"
+
+
+class Index:
+    """In-memory hybrid index. Loaded once per process."""
+
+    def __init__(self, index_dir: Path, docs_dir: Path, load_embedder: bool = True):
+        self.chunks = [Chunk(**json.loads(l)) for l in open(index_dir / "chunks.jsonl")]
+        self.by_id = {c.id: c for c in self.chunks}
+        self.pages = {(r["doc"], r["page"]): r["text"]
+                      for r in map(json.loads, open(index_dir / "pages.jsonl"))}
+        self.emb = np.load(index_dir / "emb.npy")
+        self.registry = load_registry(docs_dir)
+        self.bm25 = BM25Okapi([tokenize(_embed_text(c, self.registry)) for c in self.chunks])
+        self._embedder = _embedder() if load_embedder else None
+
+    def embed_queries(self, queries: list[str]) -> np.ndarray:
+        assert self._embedder is not None
+        # bge models work best with this query instruction prefix
+        q = np.array(list(self._embedder.embed(
+            [f"Represent this sentence for searching relevant passages: {x}" for x in queries])), dtype=np.float32)
+        return q / (np.linalg.norm(q, axis=1, keepdims=True) + 1e-9)
+
+    def bm25_scores(self, query: str) -> np.ndarray:
+        return self.bm25.get_scores(tokenize(query))
+
+    def dense_scores(self, qvec: np.ndarray) -> np.ndarray:
+        return self.emb @ qvec
+
+    def doc_meta(self, doc: str) -> dict:
+        return self.registry.get(doc, {"file": doc, "status": "in_force"})
+
+
+def is_stale(index_dir: Path, docs_dir: Path) -> bool:
+    meta_path = index_dir / "meta.json"
+    if not meta_path.exists():
+        return True
+    meta = json.loads(meta_path.read_text())
+    files = sorted(p for p in docs_dir.iterdir() if p.suffix.lower() in (".pdf", ".docx"))
+    return meta.get("files") != {f.name: _file_hash(f) for f in files} or meta.get("embed_model") != EMBED_MODEL
