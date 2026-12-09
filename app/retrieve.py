@@ -1,7 +1,7 @@
 """Hybrid retrieval: BM25 + dense, fused with reciprocal rank fusion (RRF), then
 status-aware re-ranking so the rule currently in force wins.
 
-For every query from the analyze step:
+For every query from the understand step:
   rank chunks by BM25 and by cosine similarity; RRF score = sum 1/(k + rank).
 Scores are summed across queries (a chunk relevant to several sub-questions rises).
 Then:

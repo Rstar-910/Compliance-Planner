@@ -6,7 +6,7 @@ from app.llm.types import BudgetExceeded
 from eval.runner import ScenarioResult, summarize
 from optimize.search import ModelSearch, stratified_dev_slice
 
-STEPS = ["analyze", "draft", "verify"]
+STEPS = ["understand", "draft", "verify"]
 
 
 def model(id_, price):
@@ -21,7 +21,7 @@ SCENARIOS = [{"id": f"s{i}", "tags": [["plan", "not_allowed", "unsettled", "amen
 
 
 class FakeEval:
-    """Quality: draft dominates, analyze matters a little, verify (or skip) barely."""
+    """Quality: draft dominates, understand matters a little, verify (or skip) barely."""
 
     def __init__(self, ledger_spend_per_answer=0.0, budget_error_after=None):
         self.calls = []
@@ -34,7 +34,7 @@ class FakeEval:
         self.calls.append((dict(combo), len(subset)))
         if self.budget_error_after is not None and len(self.calls) > self.budget_error_after:
             raise BudgetExceeded("total", 1, 0)
-        q = 0.6 * STRENGTH[combo["draft"]] + 0.3 * STRENGTH[combo["analyze"]] + 0.1 * STRENGTH[combo["verify"]]
+        q = 0.6 * STRENGTH[combo["draft"]] + 0.3 * STRENGTH[combo["understand"]] + 0.1 * STRENGTH[combo["verify"]]
         results = []
         for s in subset:
             key = (tuple(sorted(combo.items())), s["id"])
@@ -54,9 +54,9 @@ async def test_finds_cheapest_combo_meeting_bar():
     search = ModelSearch(MODELS, STEPS, {"verify"}, fe, spent=lambda: fe.spent, budget_usd=100, min_quality=0.85)
     res = await search.run(SCENARIOS)
     assert res.met_bar
-    # draft needs >= mid; analyze can drop to... q = .6*.9 + .3*s_a + .1*s_v >= .85 -> analyze mid, verify skip/tiny
+    # draft needs >= mid; understand can drop to... q = .6*.9 + .3*s_a + .1*s_v >= .85 -> understand mid, verify skip/tiny
     assert res.selected["draft"] == "mid"
-    q = 0.6 * STRENGTH[res.selected["draft"]] + 0.3 * STRENGTH[res.selected["analyze"]] + 0.1 * STRENGTH[res.selected["verify"]]
+    q = 0.6 * STRENGTH[res.selected["draft"]] + 0.3 * STRENGTH[res.selected["understand"]] + 0.1 * STRENGTH[res.selected["verify"]]
     assert q >= 0.85
     statuses = {t.status for t in search.trials}
     assert "reference" in statuses and "pruned" in statuses and "passed" in statuses

@@ -136,7 +136,7 @@ two judge models and reports per-point agreement.
 ## Pipeline
 
 ```
-scenario ─► analyze (LLM: actors, issues, 4-6 search queries)
+scenario ─► understand (LLM: actors, issues, 4-6 search queries)
          ─► retrieve (BM25 + local embeddings, RRF fusion, superseded docs down-weighted,
                       the in-force counterpart of any superseded chunk pulled in)
          ─► draft (LLM: plan / not_allowed / open_questions citing excerpt ids + verbatim quotes)

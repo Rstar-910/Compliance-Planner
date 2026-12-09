@@ -1,6 +1,6 @@
 """Model search: pick the cheapest model per pipeline step that keeps eval quality >= a bar.
 
-Search space: one model per step (analyze, draft, verify; verify may also be "skip"), i.e.
+Search space: one model per step (understand, draft, verify; verify may also be "skip"), i.e.
 models^steps combinations - too many to test exhaustively. Strategy:
 
 1. Reference: the strongest combination (priciest model on every step) on the full eval set.

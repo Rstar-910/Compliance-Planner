@@ -1,6 +1,6 @@
 """The Compliance Planner pipeline.
 
-  analyze (LLM)  ->  retrieve (no LLM)  ->  draft (LLM)  ->  verify (deterministic + optional LLM)
+  understand (LLM)  ->  retrieve (no LLM)  ->  draft (LLM)  ->  verify (deterministic + optional LLM)
 
 Each LLM step gets its model chain (primary + fallbacks) from config/selected.yaml, which the
 optimizer writes. The special model id "skip" turns off an optional step (verify's LLM check).
@@ -25,7 +25,7 @@ from app.retrieve import Retriever
 log = logging.getLogger("planner")
 
 SKIP = "skip"
-STEPS = ["analyze", "draft", "verify"]
+STEPS = ["understand", "draft", "verify"]
 
 
 class PipelineError(Exception):
@@ -91,10 +91,10 @@ class Planner:
         models_used: list[dict] = []
         stats = {"citations": 0, "bad_quotes": 0, "relabelled": 0, "dropped_items": 0, "llm_unsupported": 0}
 
-        # 1. analyze
+        # 1. understand
         try:
-            analysis = await self._json_step("analyze", sel["analyze"].chain, prompts.ANALYZE_SYSTEM,
-                                             prompts.analyze_user(scenario), budget, models_used)
+            analysis = await self._json_step("understand", sel["understand"].chain, prompts.UNDERSTAND_SYSTEM,
+                                             prompts.understand_user(scenario), budget, models_used)
         except PipelineError:
             analysis = {}
         queries = [str(q) for q in (analysis.get("queries") or []) if q][:6]

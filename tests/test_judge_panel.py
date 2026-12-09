@@ -25,5 +25,5 @@ def test_judge_does_not_grade_its_own_family():
 def test_judge_only_models_are_never_serving_fallbacks(tmp_path):
     models = {"a": _m("a", "a", price_per_million_tokens={"input": 1, "output": 1}),
               "j": _m("j", "j", judge_only=True, price_per_million_tokens={"input": 9, "output": 9})}
-    sel = load_selection(tmp_path / "none.yaml", models, ["analyze", "draft"])
+    sel = load_selection(tmp_path / "none.yaml", models, ["understand", "draft"])
     assert all(s.chain == ["a"] for s in sel.values())

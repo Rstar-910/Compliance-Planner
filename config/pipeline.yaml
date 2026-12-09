@@ -1,6 +1,6 @@
 # Pipeline steps. Each LLM step is a "slot" the optimizer fills with a model (config/selected.yaml).
 steps:
-  analyze:
+  understand:
     max_tokens: 500
   draft:
     max_tokens: 4000      # models with tight per-minute token limits cap this via max_output_tokens

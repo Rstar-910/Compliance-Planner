@@ -110,7 +110,7 @@
     <div class="card">
       <h2>What happens when you click "Plan it"</h2>
       <div class="flow">
-        <div class="step"><div class="n">1</div><div class="h">Analyze</div><span class="tag llm">LLM</span>
+        <div class="step"><div class="n">1</div><div class="h">Understand</div><span class="tag llm">LLM</span>
           <div class="small muted" style="margin-top:6px">Finds the actors, the regulatory issues and 4–6 search queries. Does not answer.</div></div>
         <div class="arrow">→</div>
         <div class="step"><div class="n">2</div><div class="h">Retrieve</div><span class="tag code">no LLM</span>
@@ -262,10 +262,10 @@ async function loadResults() {
     : "No evaluation run yet (run <code>evaluate</code>).";
   const rows = d.optimize || [];
   $("#optbox").innerHTML = rows.length ? `<table><thead><tr>
-      <th>analyze</th><th>draft</th><th>verify</th><th>stage</th><th>status</th>
+      <th>understand</th><th>draft</th><th>verify</th><th>stage</th><th>status</th>
       <th class="num">quality</th><th class="num">halluc.</th><th class="num">$/answer</th><th class="num">p50 s</th></tr></thead><tbody>
       ${rows.map(r => `<tr class="${r.status === "passed" ? "passed" : r.status === "reference" ? "ref" : ""}">
-        <td>${esc(r.model_analyze)}</td><td>${esc(r.model_draft)}</td><td>${esc(r.model_verify)}</td>
+        <td>${esc(r.model_understand)}</td><td>${esc(r.model_draft)}</td><td>${esc(r.model_verify)}</td>
         <td>${esc(r.stage)}</td><td>${esc(r.status)}</td>
         <td class="num">${(+r.quality).toFixed(3)}</td><td class="num">${(+r.hallucination_rate * 100).toFixed(1)}%</td>
         <td class="num">${(+r.cost_per_answer).toFixed(5)}</td><td class="num">${(+r.p50_latency_ms / 1000).toFixed(0)}</td></tr>`).join("")}

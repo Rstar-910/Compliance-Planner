@@ -2,7 +2,7 @@
 
     python -m eval.retrieval_bench [reports/diag_eval.answers.jsonl]
 
-Uses the analyze-step queries recorded in an evaluate run's answers file (so retrieval is
+Uses the understand-step queries recorded in an evaluate run's answers file (so retrieval is
 measured with realistic queries), falling back to the scenario text alone.
 Recall = share of gold key points (with citations) whose gold page (exact) is among the excerpts.
 """

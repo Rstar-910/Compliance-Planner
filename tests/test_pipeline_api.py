@@ -73,7 +73,7 @@ async def test_pipeline_drops_hallucinated_citation(index, models_yaml, tmp_path
             assert find_quote(c["quote"], page), c  # every quote really is on the cited page
     assert out["usage"]["verification"]["bad_quotes"] == 1
     assert out["usage"]["cost_usd"] > 0 and out["usage"]["input_tokens"] > 0
-    assert [m["step"] for m in out["usage"]["models"]] == ["analyze", "draft", "verify"]
+    assert [m["step"] for m in out["usage"]["models"]] == ["understand", "draft", "verify"]
 
 
 async def test_pipeline_llm_verify_removes_unsupported(index, models_yaml, tmp_path):

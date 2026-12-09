@@ -22,7 +22,7 @@ class FakeLLM:
     async def __call__(self, http, cfg, req):
         system = req.messages[0]["content"]
         user = req.messages[-1]["content"]
-        step = "analyze" if "analyse business scenarios" in system else \
+        step = "understand" if "analyse business scenarios" in system else \
             "verify" if "You check citations" in system else \
             "judge" if "You grade answers" in system else "draft"
         self.calls.append((cfg.id, step))
@@ -33,7 +33,7 @@ class FakeLLM:
         if self.bad_json_once and step == "draft":
             self.bad_json_once = False
             return "Sure! Here is the plan: (not json)", 500, 20
-        if step == "analyze":
+        if step == "understand":
             out = {"actors": ["broker"], "issues": ["API access for retail clients"],
                    "queries": ["static IP API key client", "algo registration exchange"]}
         elif step == "judge":

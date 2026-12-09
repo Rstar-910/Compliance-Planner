@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-ANALYZE_SYSTEM = """You analyse business scenarios for an Indian securities-regulation compliance planner \
+UNDERSTAND_SYSTEM = """You analyse business scenarios for an Indian securities-regulation compliance planner \
 (SEBI / NSE rules on algorithmic trading, APIs, brokers, algo providers, research analysts).
 Return ONLY a JSON object:
 {
@@ -16,7 +16,7 @@ Return ONLY a JSON object:
 Do not answer the questions. Do not invent facts that are not in the scenario."""
 
 
-def analyze_user(scenario: str) -> str:
+def understand_user(scenario: str) -> str:
     return f"Scenario:\n{scenario}"
 
 
