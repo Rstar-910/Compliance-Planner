@@ -45,7 +45,7 @@ class FakeLLM:
             claims = json.loads(user.split("Claims:\n", 1)[1])
             out = {"results": [{"id": c["id"], "supported": c["id"] not in self.verify_rejects, "reason": "x"}
                                for c in claims]}
-        elif "Excerpts:" not in user:
+        elif not any("Excerpts:" in m["content"] for m in req.messages):
             out = {"ok": True}   # anything else (e.g. optimize's health probe)
         else:
             # Quote the first 12 words of excerpts C1 and C2 verbatim.
