@@ -111,7 +111,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             return []
         rows = [json.loads(l) for l in open(path) if l.strip()]
         picks = [r for r in rows if r["id"] in ("S01", "S02", "S03", "S07", "S10", "U03")] or rows[:6]
-        return [{"id": r["id"], "tags": r["tags"], "scenario": r["scenario"]} for r in picks]
+        return [{"id": r["id"], "category": r["category"], "scenario": r["scenario"]} for r in picks]
 
     @app.get("/ui/saved", include_in_schema=False)
     async def saved(id: str = "S03"):

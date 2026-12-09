@@ -219,7 +219,7 @@ async def test_ui_routes(index, models_yaml, tmp_path):
             page = await c.get("/")
             assert page.status_code == 200 and "Compliance Planner" in page.text
             ex = (await c.get("/ui/examples")).json()
-            assert ex and {"id", "scenario", "tags"} <= set(ex[0])
+            assert ex and {"id", "scenario", "category"} <= set(ex[0])
             rep = (await c.get("/ui/reports")).json()
             assert len(rep["documents"]) == 16
             pdf = await c.get("/documents/01_SEBI_2025-02-04_Retail-Algo-Framework.pdf")

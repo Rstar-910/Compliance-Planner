@@ -75,7 +75,7 @@ def stratified_dev_slice(scenarios: list[dict], k: int = 6) -> list[dict]:
     """Pick k scenarios covering every tag (round-robin over tags), deterministic."""
     by_tag: dict[str, list[dict]] = {}
     for s in scenarios:
-        by_tag.setdefault(s["tags"][0] if s.get("tags") else "plan", []).append(s)
+        by_tag.setdefault(s["category"][0] if s.get("category") else "plan", []).append(s)
     out, seen = [], set()
     while len(out) < min(k, len(scenarios)):
         progressed = False

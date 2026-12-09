@@ -56,7 +56,7 @@ def answer_items(answer: dict) -> list[dict]:
 
 
 def judge_user(scenario: dict, items: list[dict]) -> str:
-    points = [{"n": n, "section": p["section"], "point": p["point"]} for n, p in enumerate(scenario["expected"], 1)]
+    points = [{"n": n, "section": p["section"], "point": p["point"]} for n, p in enumerate(scenario["must_include"], 1)]
     shown = [{"id": i["id"], "section": i["section"], "text": i["text"][:500],
               "quotes": [c.get("quote", "")[:300] for c in i["citations"]]} for i in items]
     return (f"SCENARIO: {scenario['scenario']}\n\nKEY POINTS:\n{json.dumps(points, ensure_ascii=False, indent=1)}"
@@ -72,7 +72,7 @@ def deterministic_checks(scenario: dict, answer: dict, pages: dict) -> dict:
     claims = [i for i in items if i["section"] != "open_question"]
     all_cits = [c for i in claims for c in i["citations"]]
     # citation recall
-    gold_points = [p for p in scenario["expected"] if p["citations"]]
+    gold_points = [p for p in scenario["must_include"] if p["citations"]]
     hit = sum(any(_cites(c, g) for c in all_cits for g in p["citations"]) for p in gold_points)
     citation_recall = hit / len(gold_points) if gold_points else 1.0
     # quote grounding per claim
@@ -93,7 +93,7 @@ def deterministic_checks(scenario: dict, answer: dict, pages: dict) -> dict:
 
 
 def combine(scenario: dict, det: dict, judge: dict | None) -> dict:
-    n_points = len(scenario["expected"])
+    n_points = len(scenario["must_include"])
     pts = {int(p.get("n", 0)): p for p in (judge or {}).get("points", []) if isinstance(p, dict)}
     ids = {i["id"] for i in det["items"]}
     score = 0.0

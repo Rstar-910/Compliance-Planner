@@ -175,7 +175,7 @@ if (["#how", "#results"].includes(location.hash)) setTimeout(() => showTab(locat
 // ---- examples
 fetch("/ui/examples").then(r => r.json()).then(list => {
   $("#examples").innerHTML = list.map((e, i) =>
-    `<span class="chip" data-i="${i}" title="${esc(e.scenario)}">${esc(e.id)} · ${esc(e.tags.join(", "))}</span>`).join("");
+    `<span class="chip" data-i="${i}" title="${esc(e.scenario)}">${esc(e.id)} · ${esc(e.category.join(", "))}</span>`).join("");
   document.querySelectorAll(".chip").forEach(c => c.onclick = () => { $("#scenario").value = list[c.dataset.i].scenario; });
 }).catch(() => {});
 

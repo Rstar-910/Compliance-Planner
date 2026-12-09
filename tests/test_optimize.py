@@ -16,8 +16,8 @@ def model(id_, price):
 
 MODELS = {m.id: m for m in [model("tiny", 0.05), model("small", 0.2), model("mid", 1.0), model("big", 5.0)]}
 STRENGTH = {"tiny": 0.2, "small": 0.6, "mid": 0.9, "big": 1.0, "skip": 0.95}
-SCENARIOS = [{"id": f"s{i}", "tags": [["plan", "not_allowed", "unsettled", "amended"][i % 4]], "scenario": "x",
-              "expected": []} for i in range(20)]
+SCENARIOS = [{"id": f"s{i}", "category": [["plan", "not_allowed", "unsettled", "amended"][i % 4]], "scenario": "x",
+              "must_include": [], "must_not_include": []} for i in range(20)]
 
 
 class FakeEval:
@@ -90,7 +90,7 @@ async def test_reference_below_bar_is_reported():
 
 def test_dev_slice_is_stratified():
     dev = stratified_dev_slice(SCENARIOS, 6)
-    assert len(dev) == 6 and {d["tags"][0] for d in dev} == {"plan", "not_allowed", "unsettled", "amended"}
+    assert len(dev) == 6 and {d["category"][0] for d in dev} == {"plan", "not_allowed", "unsettled", "amended"}
 
 
 def test_fallbacks_order_by_observed_quality():

@@ -51,7 +51,7 @@ S = []
 
 
 def add(id_, scenario, tags, expected, stale=()):
-    S.append({"id": id_, "scenario": scenario, "tags": tags, "expected": expected,
+    S.append({"id": id_, "scenario": scenario, "category": tags, "must_include": expected, "must_not_include": [],
               "stale": [{"document": DOCS[d], "page": p} for d, p in stale]})
 
 
@@ -281,7 +281,7 @@ def main():
     with open(out, "w") as f:
         for s in S:
             f.write(json.dumps(s, ensure_ascii=False) + "\n")
-    tags = {t: sum(t in s["tags"] for s in S) for t in ("not_allowed", "unsettled", "amended")}
+    tags = {t: sum(t in s["category"] for s in S) for t in ("not_allowed", "unsettled", "amended")}
     print(f"wrote {len(S)} scenarios to {out}: {tags}")
 
 

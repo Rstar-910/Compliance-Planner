@@ -41,7 +41,7 @@ def main(path: str):
     for r in rows:
         s = scen[r["id"]]
         if not r["ok"]:
-            cats["answer_failed"] += len(s["expected"])
+            cats["answer_failed"] += len(s["must_include"])
             continue
         tr, ans, jd = r.get("trace", {}), r["answer"], r.get("judge", {})
         retrieved = {(x["doc"], x["page"]) for x in tr.get("retrieved", [])}
@@ -57,7 +57,7 @@ def main(path: str):
         for it in ans["plan"] + ans["not_allowed"]:
             final_cited |= pages_of(it["citations"])
         verdict = {int(p.get("n", 0)): p for p in jd.get("points", []) if isinstance(p, dict)}
-        for n, pt in enumerate(s["expected"], 1):
+        for n, pt in enumerate(s["must_include"], 1):
             n_points += 1
             gold = pages_of(pt["citations"])
             if gold:
@@ -80,7 +80,7 @@ def main(path: str):
             if v.get("covered") and not v.get("section_ok", True):
                 cat = "wrong_section"
             cats[cat] += 1
-            for t in s["tags"]:
+            for t in s["category"]:
                 by_tag[t][cat] += 1
             examples[cat].append(f"{r['id']} #{n}: {pt['point'][:110]}")
 

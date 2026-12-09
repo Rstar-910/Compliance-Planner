@@ -117,7 +117,7 @@ The eval set is [eval/scenarios.jsonl](eval/scenarios.jsonl), generated from [ev
   - the corrigendum on IBT tagging;
   - empanelment criteria.
 
-Each scenario lists its key points, the section each belongs in, and acceptable gold citations (document + page). It also lists "stale" citations that would be wrong to rely on as the current rule. Gold pages were found by reading the documents and confirmed with exact-phrase searches over the extracted pages.
+Each scenario (one line in `eval/scenarios.jsonl`) has `id`, `scenario`, `category`, `must_include` (key points, the section each belongs in, and acceptable gold citations: document + page) and `must_not_include` (statements a correct answer must not make). It also lists "stale" citations that would be wrong to rely on as the current rule. Gold pages were found by reading the documents and confirmed with exact-phrase searches over the extracted pages.
 
 How each metric is measured, in [eval/scoring.py](eval/scoring.py):
 

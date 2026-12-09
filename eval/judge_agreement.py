@@ -41,7 +41,7 @@ async def main():
                 return None
             ids = {i["id"] for i in det["items"]}
             cov = []
-            for n in range(1, len(sc["expected"]) + 1):
+            for n in range(1, len(sc["must_include"]) + 1):
                 p = next((x for x in verdict.get("points", []) if int(x.get("n", 0)) == n), {})
                 cov.append(bool(p.get("evidence")) and str(p.get("evidence")) in ids)
             return scoring.combine(sc, det, verdict)["accuracy"], cov
