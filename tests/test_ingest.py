@@ -128,9 +128,18 @@ def test_blank_and_heading_only_pages_make_no_chunks():
 def test_verifier_rejects_citations_to_blank_pages():
     quote = "Brokers shall keep audit logs"
     pages = {("d.pdf", 1): "Brokers shall keep audit logs.", ("d.pdf", 2): "Brokers shall keep audit logs. " * 5}
-    labels = {f"C{n}": SimpleNamespace(chunk=SimpleNamespace(doc="d.pdf", page=n, text=pages[("d.pdf", n)]))
+    labels = {f"C{n}": SimpleNamespace(chunk=SimpleNamespace(document="d.pdf", page=n, text=pages[("d.pdf", n)]))
               for n in (1, 2)}
     items = [{"step": "keep logs", "citations": [{"chunk": "C1", "quote": quote}]}]
     stats = {"citations": 0, "bad_quotes": 0, "relabelled": 0, "dropped_items": 0}
     kept = check_citations(items, labels, lambda d, p: pages[(d, p)], stats)
     assert kept[0]["citations"] == [{"document": "d.pdf", "page": 2, "quote": "Brokers shall keep audit logs"}]
+
+
+def test_chunk_record_has_guide_fields():
+    rule = "10.8. Trading members shall ensure that open APIs are not permitted for any client. " * 3
+    meta = {"issuer": "NSE", "doc_type": "nse_circular", "date": "2025-07-22", "status": "amended_in_part"}
+    [c] = chunk_pages([Page("05_x.pdf", 11, rule, "ocr")], "05", meta)
+    assert c.to_dict() == {"chunk_id": "05#p11#10.8", "document": "05_x.pdf", "page": 11, "clause": "10.8",
+                           "issuer": "NSE", "doc_type": "nse_circular", "date": "2025-07-22",
+                           "status": "amended_in_part", "text": c.text, "extraction": "ocr"}

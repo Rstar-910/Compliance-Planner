@@ -66,7 +66,7 @@ def check_citations(items: list[dict], labels: dict, page_text, stats: dict) -> 
     {"document", "page", "quote"} with the quote snapped to the source text.
     """
     def blank(r) -> bool:   # never cite a blank page (e.g. from an index built before the page rule)
-        return content_words(page_text(r.chunk.doc, r.chunk.page), r.chunk.page) < MIN_PAGE_WORDS
+        return content_words(page_text(r.chunk.document, r.chunk.page), r.chunk.page) < MIN_PAGE_WORDS
 
     kept = []
     for item in items:
@@ -79,7 +79,7 @@ def check_citations(items: list[dict], labels: dict, page_text, stats: dict) -> 
                 r = labels.get(lab)
                 if r is None or blank(r):
                     continue
-                span = find_quote(quote, r.chunk.text) or find_quote(quote, page_text(r.chunk.doc, r.chunk.page))
+                span = find_quote(quote, r.chunk.text) or find_quote(quote, page_text(r.chunk.document, r.chunk.page))
                 if span:
                     found = (r, span)
                     break
@@ -97,7 +97,7 @@ def check_citations(items: list[dict], labels: dict, page_text, stats: dict) -> 
                 stats["bad_quotes"] += 1
                 continue
             r, span = found
-            c = {"document": r.chunk.doc, "page": r.chunk.page, "quote": span}
+            c = {"document": r.chunk.document, "page": r.chunk.page, "quote": span}
             if c not in valid:
                 valid.append(c)
         if valid:

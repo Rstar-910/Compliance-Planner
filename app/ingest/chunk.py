@@ -29,11 +29,19 @@ MIN_PAGE_WORDS = 20     # pages with less content (blank, all struck out, a lone
 
 @dataclass
 class Chunk:
-    id: str
-    doc: str
+    """One line of data/index/chunks.jsonl (the guide's chunk record, section 9.4).
+    issuer/doc_type/date/status come from data/supersession.yaml at build time; the status used
+    when answering is recomputed for AS_OF_DATE (see app/ingest/index.py)."""
+    chunk_id: str               # "05#p11#10.8": document number, page, clause (or position)
+    document: str               # file name
     page: int
     clause: str | None
-    text: str
+    issuer: str = ""
+    doc_type: str = ""
+    date: str = ""
+    status: str = "current"
+    text: str = ""
+    extraction: str = "text"    # text | ocr | docx
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -92,8 +100,13 @@ def _split_long(unit: str) -> list[str]:
     return final
 
 
-def chunk_pages(pages: list[Page], doc_no: str) -> list[Chunk]:
+def chunk_pages(pages: list[Page], doc_no: str, meta: dict | None = None) -> list[Chunk]:
+    """meta: the document's entry in data/supersession.yaml (issuer, doc_type, date, status)."""
+    meta = meta or {}
+    labels = {"issuer": str(meta.get("issuer", "")), "doc_type": str(meta.get("doc_type", "")),
+              "date": str(meta.get("date", "")), "status": str(meta.get("status", "current"))}
     chunks: list[Chunk] = []
+    seen: set[str] = set()
     for page in pages:
         if content_words(page.text, page.page) < MIN_PAGE_WORDS:
             continue
@@ -110,6 +123,11 @@ def chunk_pages(pages: list[Page], doc_no: str) -> list[Chunk]:
         for i, g in enumerate(groups):
             text = "\n".join(g)
             m = _CLAUSE_ID.match(g[0])
-            chunks.append(Chunk(id=f"{doc_no}-p{page.page}-{i}", doc=page.doc, page=page.page,
-                                clause=m.group(1) if m else None, text=text))
+            clause = m.group(1) if m else None
+            cid = f"{doc_no}#p{page.page}#{clause or i}"
+            if cid in seen:                         # the same clause continues in a second chunk
+                cid = f"{cid}#{i}"
+            seen.add(cid)
+            chunks.append(Chunk(chunk_id=cid, document=page.doc, page=page.page, clause=clause,
+                                text=text, extraction=page.extraction, **labels))
     return chunks

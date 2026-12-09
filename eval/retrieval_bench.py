@@ -30,7 +30,7 @@ def run(retriever: Retriever, scenarios: list[dict], analyses: dict) -> tuple[fl
     hit = total = 0
     misses = []
     for s in scenarios:
-        got = {(r.chunk.doc, r.chunk.page) for r in retriever.search(queries_for(s, analyses.get(s["id"])))}
+        got = {(r.chunk.document, r.chunk.page) for r in retriever.search(queries_for(s, analyses.get(s["id"])))}
         for p in s["must_include"]:
             gold = {(c["document"], c["page"]) for c in p["citations"]}
             if not gold:

@@ -44,7 +44,7 @@ def main(path: str):
             cats["answer_failed"] += len(s["must_include"])
             continue
         tr, ans, jd = r.get("trace", {}), r["answer"], r.get("judge", {})
-        retrieved = {(x["doc"], x["page"]) for x in tr.get("retrieved", [])}
+        retrieved = {(x.get("document", x.get("doc")), x["page"]) for x in tr.get("retrieved", [])}
         labels = tr.get("labels", {})
         raw_cited = set()
         raw = tr.get("raw_draft", {})
@@ -52,7 +52,7 @@ def main(path: str):
             for c in (it.get("citations") or []) if isinstance(it, dict) else []:
                 lab = labels.get(str(c.get("chunk", "")).strip("[] "))
                 if lab:
-                    raw_cited.add((lab["doc"], lab["page"]))
+                    raw_cited.add((lab.get("document", lab.get("doc")), lab["page"]))
         final_cited = set()
         for it in ans["plan"] + ans["not_allowed"]:
             final_cited |= pages_of(it["citations"])

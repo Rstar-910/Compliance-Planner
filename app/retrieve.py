@@ -72,7 +72,7 @@ class Retriever:
         queries = [q for q in queries if q and q.strip()][:8] or ["algorithmic trading"]
         max_chunks = max_chunks or self.max_chunks
         fused, per_query = self._rrf(queries)
-        weights = np.array([self._weight(c.doc) for c in self.index.chunks])
+        weights = np.array([self._weight(c.document) for c in self.index.chunks])
         fused *= weights
 
         picked: list[int] = []
@@ -80,7 +80,7 @@ class Retriever:
 
         def take(i) -> bool:
             c = self.index.chunks[i]
-            key = (c.doc, c.page)
+            key = (c.document, c.page)
             if i in picked or per_page.get(key, 0) >= self.per_page:
                 return False
             per_page[key] = per_page.get(key, 0) + 1
@@ -109,17 +109,17 @@ class Retriever:
             for j in (i + 1, i - 1):
                 if 0 <= j < len(self.index.chunks) and j not in picked and j not in extra:
                     a, b = self.index.chunks[i], self.index.chunks[j]
-                    if a.doc == b.doc and a.page == b.page:
+                    if a.document == b.document and a.page == b.page:
                         extra.append(j)
                         break
 
         # Pull in the in-force counterpart of any superseded chunk.
         for i in picked:
             c = self.index.chunks[i]
-            replaced_by = self.index.doc_meta(c.doc).get("replaced_by")
+            replaced_by = self.index.doc_meta(c.document).get("replaced_by")
             if not replaced_by:
                 continue
-            cand = [j for j, x in enumerate(self.index.chunks) if x.doc == replaced_by]
+            cand = [j for j, x in enumerate(self.index.chunks) if x.document == replaced_by]
             if not cand:
                 continue
             sims = self.index.emb[cand] @ self.index.emb[i]
@@ -130,7 +130,7 @@ class Retriever:
         out = []
         for i in picked + extra:
             c = self.index.chunks[i]
-            meta = self.index.doc_meta(c.doc)
+            meta = self.index.doc_meta(c.document)
             out.append(Retrieved(c, float(fused[i]), meta.get("status", "current"), str(meta.get("date", "")),
                                  meta.get("issuer", ""), meta.get("replaced_by"), meta.get("doc_type", ""),
                                  tuple(meta.get("amended_by") or ())))

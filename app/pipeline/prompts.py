@@ -61,7 +61,7 @@ def format_excerpts(retrieved, authority_order: list[str] | None = None) -> tupl
     docs: dict[str, str] = {}
     legend, lines, labels = [], [], {}
     for r in retrieved:
-        d = r.chunk.doc
+        d = r.chunk.document
         if d not in docs:
             docs[d] = f"D{d.split('_')[0]}"
             status = r.status + (f", replaced by {r.replaced_by}" if r.replaced_by else "")
@@ -76,7 +76,7 @@ def format_excerpts(retrieved, authority_order: list[str] | None = None) -> tupl
     for n, r in enumerate(retrieved, 1):
         label = f"C{n}"
         labels[label] = r
-        lines.append(f"[{label} | {docs[r.chunk.doc]} p.{r.chunk.page}] {r.chunk.text}")
+        lines.append(f"[{label} | {docs[r.chunk.document]} p.{r.chunk.page}] {r.chunk.text}")
     head = f"Authority order (highest first): {' > '.join(authority_order)}\n\n" if authority_order else ""
     return head + "Documents:\n" + "\n".join(legend) + "\n\nExcerpts:\n" + "\n\n".join(lines), labels
 

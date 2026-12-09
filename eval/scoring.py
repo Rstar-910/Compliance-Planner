@@ -127,7 +127,7 @@ def raw_draft_grounding(trace: dict, pages: dict) -> tuple[int, int]:
         ok = False
         for c in it.get("citations") or []:
             lab = labels.get(str(c.get("chunk", "")).strip("[] "))
-            if lab and find_quote(str(c.get("quote", "")), pages.get((lab["doc"], lab["page"]), "")):
+            if lab and find_quote(str(c.get("quote", "")), pages.get((lab.get("document", lab.get("doc")), lab["page"]), "")):
                 ok = True
         bad += 0 if ok else 1
     return total, bad

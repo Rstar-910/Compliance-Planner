@@ -151,10 +151,11 @@ class Planner:
         if trace:
             result["_trace"] = {
                 "analysis": analysis,
-                "retrieved": [{"label": f"C{n}", "id": r.chunk.id, "doc": r.chunk.doc, "page": r.chunk.page}
+                "retrieved": [{"label": f"C{n}", "chunk_id": r.chunk.chunk_id, "document": r.chunk.document,
+                               "page": r.chunk.page}
                               for n, r in enumerate(retrieved, 1)],
                 "raw_draft": raw_draft,
-                "labels": {k: {"doc": r.chunk.doc, "page": r.chunk.page} for k, r in labels.items()},
+                "labels": {k: {"document": r.chunk.document, "page": r.chunk.page} for k, r in labels.items()},
                 "nominal_cost_usd": sum(c.cost_usd for c in budget.calls),
                 # wall time plus the original duration of calls served from cache
                 "nominal_latency_ms": round((time.perf_counter() - t0) * 1000

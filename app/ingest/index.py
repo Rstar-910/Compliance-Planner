@@ -1,7 +1,8 @@
 """Build and load the hybrid (BM25 + dense) index.
 
 Built once (`ingest`, run at Docker build time) and stored in data/index/:
-  chunks.jsonl  - chunk records (id, doc, page, clause, text)
+  chunks.jsonl  - chunk records (chunk_id, document, page, clause, issuer, doc_type, date, status,
+                  text, extraction)
   pages.jsonl   - full page text (+ how it was extracted), used to verify quotes against the page
   emb.npy       - L2-normalised dense vectors (fastembed, local ONNX - no API key needed)
   meta.json     - embedding model, OCR mode, pages that use OCR text, source file hashes
@@ -27,6 +28,7 @@ from app.ingest.extract import apply_ocr, extract
 log = logging.getLogger("index")
 
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
+INDEX_FORMAT = 2        # bump when chunk/page records change shape (2: guide field names)
 _STOP = set("""a an the of to in for on and or is are be by with as at from that this which shall
 such any all it its their them they will may can not no under per than other into""".split())
 
@@ -73,15 +75,15 @@ def build_index(docs_dir: Path, out_dir: Path) -> dict:
                 if used:
                     ocr_pages[f.name] = used
                     log.info("%s: OCR text used on pages %s", f.name, used)
+    registry = load_supersession()["documents"]
     chunks: list[Chunk] = []
     pages_out = []
     for f, pages in extracted.items():
         doc_no = f.name.split("_")[0]
-        chunks += chunk_pages(pages, doc_no)
-        pages_out += [{"doc": p.doc, "page": p.page, "text": p.text, "extraction": p.extraction,
+        chunks += chunk_pages(pages, doc_no, registry.get(f.name))
+        pages_out += [{"document": p.doc, "page": p.page, "text": p.text, "extraction": p.extraction,
                        **({"text_layer": p.text_layer} if p.text_layer else {})} for p in pages]
         log.info("%s: %d pages", f.name, len(pages))
-    registry = load_supersession()["documents"]
     texts = [_embed_text(c, registry) for c in chunks]
     emb = np.array(list(_embedder().embed(texts, batch_size=64)), dtype=np.float32)
     emb /= np.linalg.norm(emb, axis=1, keepdims=True) + 1e-9
@@ -92,14 +94,14 @@ def build_index(docs_dir: Path, out_dir: Path) -> dict:
     with open(out_dir / "pages.jsonl", "w") as f:
         for p in pages_out:
             f.write(json.dumps(p) + "\n")
-    meta = {"embed_model": EMBED_MODEL, "n_chunks": len(chunks), "ocr_mode": ocr_mode,
+    meta = {"format": INDEX_FORMAT, "embed_model": EMBED_MODEL, "n_chunks": len(chunks), "ocr_mode": ocr_mode,
             "ocr_pages": ocr_pages, "files": {f.name: _file_hash(f) for f in files}}
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
     return meta
 
 
 def _embed_text(c: Chunk, registry: dict) -> str:
-    title = registry.get(c.doc, {}).get("title", c.doc)
+    title = registry.get(c.document, {}).get("title", c.document)
     return f"{title}\n{c.text}"
 
 
@@ -109,9 +111,9 @@ class Index:
     def __init__(self, index_dir: Path, docs_dir: Path, load_embedder: bool = True,
                  supersession_path: Path | None = None):
         self.chunks = [Chunk(**json.loads(l)) for l in open(index_dir / "chunks.jsonl")]
-        self.by_id = {c.id: c for c in self.chunks}
+        self.by_id = {c.chunk_id: c for c in self.chunks}
         # A quote is checked against the page text and, on OCR pages, the original text layer too.
-        self.pages = {(r["doc"], r["page"]): "\n\n".join(filter(None, [r["text"], r.get("text_layer")]))
+        self.pages = {(r["document"], r["page"]): "\n\n".join(filter(None, [r["text"], r.get("text_layer")]))
                       for r in map(json.loads, open(index_dir / "pages.jsonl"))}
         self.emb = np.load(index_dir / "emb.npy")
         self.supersession = load_supersession(supersession_path)
@@ -144,4 +146,5 @@ def is_stale(index_dir: Path, docs_dir: Path) -> bool:
     meta = json.loads(meta_path.read_text())
     files = sorted(p for p in docs_dir.iterdir() if p.suffix.lower() in (".pdf", ".docx"))
     return (meta.get("files") != {f.name: _file_hash(f) for f in files}
-            or meta.get("embed_model") != EMBED_MODEL or meta.get("ocr_mode") != ocr.mode())
+            or meta.get("embed_model") != EMBED_MODEL or meta.get("ocr_mode") != ocr.mode()
+            or meta.get("format") != INDEX_FORMAT)
