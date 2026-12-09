@@ -11,8 +11,9 @@ whole sentences of C.3/C.4 are missing. A word-count check cannot see that, so f
      letterhead and table-of-contents dot leaders) and not in letterhead/logo text;
   4. use the OCR text for that page when at least MIN_MISSING_WORDS such words are missing.
 
-Pages with tracked changes (doc 16) are never replaced, unless near-blank: OCR cannot tell
-struck-out text from current text, so it would bring deleted rules back.
+Pages that app/ingest/clean.py changed (doc 16 tracked changes, old-wording footnotes in docs
+13/14) are never replaced, unless their text layer is near-blank: OCR cannot tell struck-out text
+from current text, and it would bring the removed footnote wording back.
 
 OCR text is cached per file hash in data/ocr_cache/, so rebuilding the index is fast.
 OCR_MODE=auto (default; skipped with a warning if tesseract is not installed) or off.

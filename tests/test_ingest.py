@@ -53,3 +53,61 @@ def test_mode(monkeypatch):
     monkeypatch.setenv("OCR_MODE", "auto")
     monkeypatch.setattr(ocr.shutil, "which", lambda _: None)
     assert ocr.mode() == "off"        # no tesseract: skipped with a warning, not a crash
+
+
+# ---------------------------------------------------------------- cleaners (synthetic PDFs)
+import pymupdf  # noqa: E402
+
+from app.ingest.clean import CleanState, clean_page  # noqa: E402
+
+RED = (0.71, 0.03, 0.18)
+
+
+def _redline_page(doc):
+    p = doc.new_page()
+    p.insert_text((72, 100), "Brokers shall keep audit logs.", fontsize=12)
+    p.insert_text((72, 130), "Old rule that was deleted.", fontsize=12, color=RED)
+    w = pymupdf.get_text_length("Old rule that was deleted.", fontsize=12)
+    p.draw_line((72, 126), (72 + w, 126), color=RED)          # through the middle: deletion
+    p.insert_text((72, 160), "New rule that was inserted.", fontsize=12, color=RED)
+    w = pymupdf.get_text_length("New rule that was inserted.", fontsize=12)
+    p.draw_line((72, 162), (72 + w, 162), color=RED)          # underline: insertion
+    return p
+
+
+def test_clean_page_drops_struck_text_keeps_inserted():
+    doc = pymupdf.open()
+    state = CleanState()
+    text = clean_page(_redline_page(doc), state)
+    assert "Brokers shall keep audit logs." in text
+    assert "New rule that was inserted." in text
+    assert "deleted" not in text and state.struck_chars > 0
+
+
+def test_clean_page_cuts_prior_text_footnotes_across_pages():
+    doc = pymupdf.open()
+    p1 = doc.new_page()
+    p1.insert_text((72, 100), "(f) Change in control means the following.", fontsize=12)
+    p1.insert_text((72, 700), "1", fontsize=6.5)
+    p1.insert_text((78, 703), "Substituted by the Amendment Regulations, 2023 w.e.f. 17-1-2023. "
+                              "Prior to the substitution,", fontsize=10)
+    p1.insert_text((72, 716), "clause (f) read as under: old control wording", fontsize=10)
+    p2 = doc.new_page()
+    p2.insert_text((72, 100), "(g) Next definition.", fontsize=12)
+    p2.insert_text((72, 700), "continued old wording from the last page", fontsize=10)
+    p2.insert_text((72, 713), "2", fontsize=6.5)
+    p2.insert_text((78, 716), "Inserted by the Second Amendment Regulations, 2024.", fontsize=10)
+    state = CleanState()
+    t1, t2 = clean_page(doc[0], state), clean_page(doc[1], state)   # handles change after new_page()
+    assert "w.e.f. 17-1-2023." in t1 and "Change in control" in t1
+    assert "Prior to" not in t1 and "old control wording" not in t1
+    assert "continued old wording" not in t2 and "Inserted by the Second Amendment" in t2
+    assert "(g) Next definition." in t2 and state.prior_footnotes == 1
+
+
+def test_clean_page_leaves_ordinary_pages_alone():
+    doc = pymupdf.open()
+    p = doc.new_page()
+    p.insert_text((72, 100), "Plain rule text.", fontsize=12)
+    p.draw_line((72, 110), (300, 110))                         # a black rule line, not a strike
+    assert clean_page(p, CleanState()) is None

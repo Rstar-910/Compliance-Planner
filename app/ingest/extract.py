@@ -8,6 +8,7 @@ sees when opening the file in Word.
 """
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,7 +17,9 @@ import docx
 import pymupdf
 
 from app.ingest import ocr
-from app.ingest.clean import has_tracked_changes
+from app.ingest.clean import CleanState, clean_page
+
+log = logging.getLogger("extract")
 
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
@@ -28,6 +31,7 @@ class Page:
     text: str
     extraction: str = "text"      # text | ocr | docx
     text_layer: str = ""          # the PDF text layer, kept when OCR text replaced it
+    cleaned: bool = False         # struck-out text or old-wording footnotes were removed
 
 
 def _clean(text: str) -> str:
@@ -39,8 +43,18 @@ def _clean(text: str) -> str:
 
 
 def extract_pdf(path: Path) -> list[Page]:
+    state = CleanState()
     with pymupdf.open(path) as d:
-        return [Page(path.name, i + 1, _clean(p.get_text())) for i, p in enumerate(d)]
+        pages = []
+        for i, p in enumerate(d):
+            cleaned = clean_page(p, state)
+            pages.append(Page(path.name, i + 1, _clean(cleaned or p.get_text()), cleaned=cleaned is not None))
+    if state.struck_chars:
+        log.info("%s: dropped %d struck-out (deleted) characters on %d pages",
+                 path.name, state.struck_chars, len(state.pages_changed))
+    if state.prior_footnotes:
+        log.info("%s: cut %d 'prior to substitution' footnotes", path.name, state.prior_footnotes)
+    return pages
 
 
 def extract_docx(path: Path) -> list[Page]:
@@ -81,9 +95,10 @@ def apply_ocr(path: Path, pages: list[Page], ocr_texts: list[str], vocab: set[st
     used = []
     with pymupdf.open(path) as d:
         for page, raw in zip(pages, ocr_texts):
-            near_blank = len(page.text.split()) < ocr.NEAR_BLANK_WORDS
-            if not near_blank and has_tracked_changes(d[page.page - 1]):
-                continue    # OCR would bring struck-out (deleted) text back
+            # judged on the raw text layer: a page whose text is all struck out is not "blank"
+            near_blank = len(d[page.page - 1].get_text().split()) < ocr.NEAR_BLANK_WORDS
+            if page.cleaned and not near_blank:
+                continue    # OCR would bring back the struck-out text / old footnote wording we removed
             ocr_text = _clean(ocr.join_markers(ocr.clean_ocr(raw, vocab)))
             if len(ocr.missing_words(page.text, ocr_text, vocab)) >= ocr.MIN_MISSING_WORDS \
                     or (near_blank and len(ocr_text.split()) > len(page.text.split()) + 5):
