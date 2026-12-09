@@ -38,16 +38,23 @@ class Chunk:
         return asdict(self)
 
 
-def _units(text: str, page_no: int) -> list[str]:
+def _units(text: str, page_no: int, paragraph_breaks: bool = False) -> list[str]:
+    """Split a page into clause units. On OCR pages a blank line also ends a unit: OCR keeps
+    paragraph breaks reliably but sometimes drops hanging list numbers ("2.", "3.")."""
     lines = [ln.strip() for ln in text.split("\n")]
     # a bare number equal to the page number is a page footer/header; other bare numbers are content
-    lines = [ln for ln in lines if ln and ln != str(page_no) and not any(p.search(ln) for p in _BOILERPLATE)]
+    lines = [ln for ln in lines if ln != str(page_no) and not any(p.search(ln) for p in _BOILERPLATE)]
     units: list[list[str]] = []
+    new_para = True
     for ln in lines:
-        if not units or _CLAUSE.match(ln):
+        if not ln:
+            new_para = paragraph_breaks or new_para
+            continue
+        if not units or _CLAUSE.match(ln) or (paragraph_breaks and new_para):
             units.append([ln])
         else:
             units[-1].append(ln)
+        new_para = False
     out = []
     for u in units:
         s = " ".join(u)
@@ -82,7 +89,7 @@ def _split_long(unit: str) -> list[str]:
 def chunk_pages(pages: list[Page], doc_no: str) -> list[Chunk]:
     chunks: list[Chunk] = []
     for page in pages:
-        units = [p for u in _units(page.text, page.page) for p in _split_long(u)]
+        units = [p for u in _units(page.text, page.page, page.extraction == "ocr") for p in _split_long(u)]
         groups: list[list[str]] = []
         for u in units:
             if groups and len(" ".join(groups[-1] + [u]).split()) <= MAX_WORDS \

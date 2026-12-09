@@ -9,3 +9,4 @@ data/*.sqlite*
 build/
 dist/
 reports/cache/
+data/ocr_cache/

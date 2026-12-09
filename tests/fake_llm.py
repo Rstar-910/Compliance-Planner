@@ -49,7 +49,8 @@ class FakeLLM:
             out = {"ok": True}   # anything else (e.g. optimize's health probe)
         else:
             # Quote the first 12 words of excerpts C1 and C2 verbatim.
-            blocks = re.findall(r"\[(C\d+) \|[^\]]*\] (.+)", "\n".join(m["content"] for m in req.messages))
+            blocks = re.findall(r"\[(C\d+) \|[^\]]*\] (.+?)(?=\n\[C\d+ \||\Z)",
+                                "\n".join(m["content"] for m in req.messages), flags=re.S)
             cits = []
             for label, text in blocks[:2]:
                 cits.append({"chunk": label, "quote": " ".join(text.split()[:12])})

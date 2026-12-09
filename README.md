@@ -158,6 +158,7 @@ scenario ─► understand (LLM: actors, issues, 4-6 search queries)
 **Document preparation** (`ingest`, run at image build):
 - PDFs are extracted page by page.
 - DOCX pages follow Word's stored page breaks.
+- **OCR fallback.** Some PDFs show text that is not in their text layer. In doc 03, rule I.h extracts as "should be hosted servers"; the page shows "hosted on brokers' cloud servers". Parts of C.3/C.4 are missing too, and doc 10 is missing sentences on 39 pages. A word-count check misses this, so every PDF page is OCR'd (tesseract, 200 DPI) and aligned word by word with its text layer. A page uses OCR text when OCR finds real words that are nowhere in its text layer (69 of 590 pages). "Real" means corpus vocabulary, not letterhead or contents-page noise. Pages with tracked changes (doc 16) keep their text layer unless near-blank, because OCR cannot tell struck-out text from current text. `data/index/meta.json` lists the OCR'd pages, and `pages.jsonl` records how each page was extracted. OCR output is cached in `data/ocr_cache/`; `OCR_MODE=off` turns it off.
 - Chunks never cross pages, so every citation has an exact page, and they start at clause numbers.
 - Retrieval uses a local ONNX embedding model (fastembed, bge-small), so it needs no embedding API key.
 

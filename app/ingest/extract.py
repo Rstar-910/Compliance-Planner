@@ -15,6 +15,9 @@ from pathlib import Path
 import docx
 import pymupdf
 
+from app.ingest import ocr
+from app.ingest.clean import has_tracked_changes
+
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
@@ -23,6 +26,8 @@ class Page:
     doc: str
     page: int
     text: str
+    extraction: str = "text"      # text | ocr | docx
+    text_layer: str = ""          # the PDF text layer, kept when OCR text replaced it
 
 
 def _clean(text: str) -> str:
@@ -66,8 +71,25 @@ def extract_docx(path: Path) -> list[Page]:
                 line = " | ".join(c for c in cells if c)
                 if line:
                     pages[-1].append(line)
-    out = [Page(path.name, i + 1, _clean("\n".join(lines))) for i, lines in enumerate(pages)]
+    out = [Page(path.name, i + 1, _clean("\n".join(lines)), "docx") for i, lines in enumerate(pages)]
     return [p for p in out if p.text]
+
+
+def apply_ocr(path: Path, pages: list[Page], ocr_texts: list[str], vocab: set[str]) -> list[int]:
+    """Replace the text of pages whose text layer misses words that OCR sees.
+    Returns the page numbers that now use OCR text."""
+    used = []
+    with pymupdf.open(path) as d:
+        for page, raw in zip(pages, ocr_texts):
+            near_blank = len(page.text.split()) < ocr.NEAR_BLANK_WORDS
+            if not near_blank and has_tracked_changes(d[page.page - 1]):
+                continue    # OCR would bring struck-out (deleted) text back
+            ocr_text = _clean(ocr.join_markers(ocr.clean_ocr(raw, vocab)))
+            if len(ocr.missing_words(page.text, ocr_text, vocab)) >= ocr.MIN_MISSING_WORDS \
+                    or (near_blank and len(ocr_text.split()) > len(page.text.split()) + 5):
+                page.text_layer, page.text, page.extraction = page.text, ocr_text, "ocr"
+                used.append(page.page)
+    return used
 
 
 def extract(path: Path) -> list[Page]:

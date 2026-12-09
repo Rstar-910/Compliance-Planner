@@ -2,15 +2,17 @@
 
 Built once (`ingest`, run at Docker build time) and stored in data/index/:
   chunks.jsonl  - chunk records (id, doc, page, clause, text)
-  pages.jsonl   - full page text, used to verify quotes against the whole cited page
+  pages.jsonl   - full page text (+ how it was extracted), used to verify quotes against the page
   emb.npy       - L2-normalised dense vectors (fastembed, local ONNX - no API key needed)
-  meta.json     - embedding model + source file hashes (to detect stale indexes)
+  meta.json     - embedding model, OCR mode, pages that use OCR text, source file hashes
+                  (to detect stale indexes). OCR output itself is cached in data/ocr_cache/.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import logging
+import os
 import re
 from pathlib import Path
 
@@ -19,7 +21,8 @@ import yaml
 from rank_bm25 import BM25Okapi
 
 from app.ingest.chunk import Chunk, chunk_pages
-from app.ingest.extract import extract
+from app.ingest import ocr
+from app.ingest.extract import apply_ocr, extract
 
 log = logging.getLogger("index")
 
@@ -58,13 +61,25 @@ def load_supersession(path: Path | None = None) -> dict:
 def build_index(docs_dir: Path, out_dir: Path) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     files = sorted(p for p in docs_dir.iterdir() if p.suffix.lower() in (".pdf", ".docx"))
+    extracted = {f: extract(f) for f in files}
+    ocr_mode = ocr.mode()
+    ocr_pages: dict[str, list[int]] = {}
+    if ocr_mode != "off":
+        vocab = ocr.vocabulary(p.text for pages in extracted.values() for p in pages)
+        cache_dir = Path(os.environ.get("OCR_CACHE_DIR", out_dir.parent / "ocr_cache"))
+        for f, pages in extracted.items():
+            if f.suffix.lower() == ".pdf":
+                used = apply_ocr(f, pages, ocr.ocr_pdf(f, _file_hash(f), cache_dir), vocab)
+                if used:
+                    ocr_pages[f.name] = used
+                    log.info("%s: OCR text used on pages %s", f.name, used)
     chunks: list[Chunk] = []
     pages_out = []
-    for f in files:
-        pages = extract(f)
+    for f, pages in extracted.items():
         doc_no = f.name.split("_")[0]
         chunks += chunk_pages(pages, doc_no)
-        pages_out += [{"doc": p.doc, "page": p.page, "text": p.text} for p in pages]
+        pages_out += [{"doc": p.doc, "page": p.page, "text": p.text, "extraction": p.extraction,
+                       **({"text_layer": p.text_layer} if p.text_layer else {})} for p in pages]
         log.info("%s: %d pages", f.name, len(pages))
     registry = load_supersession()["documents"]
     texts = [_embed_text(c, registry) for c in chunks]
@@ -77,8 +92,8 @@ def build_index(docs_dir: Path, out_dir: Path) -> dict:
     with open(out_dir / "pages.jsonl", "w") as f:
         for p in pages_out:
             f.write(json.dumps(p) + "\n")
-    meta = {"embed_model": EMBED_MODEL, "n_chunks": len(chunks),
-            "files": {f.name: _file_hash(f) for f in files}}
+    meta = {"embed_model": EMBED_MODEL, "n_chunks": len(chunks), "ocr_mode": ocr_mode,
+            "ocr_pages": ocr_pages, "files": {f.name: _file_hash(f) for f in files}}
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
     return meta
 
@@ -95,7 +110,8 @@ class Index:
                  supersession_path: Path | None = None):
         self.chunks = [Chunk(**json.loads(l)) for l in open(index_dir / "chunks.jsonl")]
         self.by_id = {c.id: c for c in self.chunks}
-        self.pages = {(r["doc"], r["page"]): r["text"]
+        # A quote is checked against the page text and, on OCR pages, the original text layer too.
+        self.pages = {(r["doc"], r["page"]): "\n\n".join(filter(None, [r["text"], r.get("text_layer")]))
                       for r in map(json.loads, open(index_dir / "pages.jsonl"))}
         self.emb = np.load(index_dir / "emb.npy")
         self.supersession = load_supersession(supersession_path)
@@ -127,4 +143,5 @@ def is_stale(index_dir: Path, docs_dir: Path) -> bool:
         return True
     meta = json.loads(meta_path.read_text())
     files = sorted(p for p in docs_dir.iterdir() if p.suffix.lower() in (".pdf", ".docx"))
-    return meta.get("files") != {f.name: _file_hash(f) for f in files} or meta.get("embed_model") != EMBED_MODEL
+    return (meta.get("files") != {f.name: _file_hash(f) for f in files}
+            or meta.get("embed_model") != EMBED_MODEL or meta.get("ocr_mode") != ocr.mode())

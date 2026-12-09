@@ -8,6 +8,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HF_HUB_DISABLE_PROGRESS_BARS=1
 
 WORKDIR /app
+# tesseract: OCR fallback for PDF pages whose text layer misses words (e.g. doc 03 rules C.4, I.h)
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr \
+    && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir uv
 
 # dependencies first (better layer caching)
@@ -23,8 +26,8 @@ COPY config ./config
 COPY scripts ./scripts
 COPY tests ./tests
 
-# Build the retrieval index (and download the local embedding model) at image build time,
-# so the container starts fast and needs no network for retrieval.
+# Build the retrieval index (OCR, chunking, and download of the local embedding model) at image
+# build time, so the container starts fast and needs no network for retrieval.
 RUN ingest
 
 EXPOSE 8000
