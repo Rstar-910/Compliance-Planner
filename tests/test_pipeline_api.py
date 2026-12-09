@@ -158,15 +158,28 @@ async def test_api_30_parallel_global_cap_never_exceeded(index, models_yaml, tmp
 
 
 async def test_eval_runner_end_to_end(index, models_yaml, tmp_path):
-    from eval.runner import evaluate, load_scenarios
+    from eval.runner import JudgePanel, evaluate, load_scenarios
     rt = runtime(index, models_yaml, tmp_path, FakeLLM(hallucinate=True))
     scenarios = load_scenarios(ROOT / "eval/scenarios.jsonl")[:3]
-    summary = await evaluate(rt, scenarios, ["big"], concurrency=3)
+    summary = await evaluate(rt, scenarios, JudgePanel(primary="big"), concurrency=3)
     assert summary.n == 3 and summary.ok == 3
+    assert summary.judges == {"big": 3}
     assert 0 < summary.accuracy < 1             # fake judge covers odd-numbered points only
     assert summary.raw_hallucination_rate > 0   # the invented claim is in the raw draft...
     assert summary.hallucination_rate == 0      # ...and removed by the verifier
     assert summary.cost_per_answer > 0 and summary.p95_latency_ms >= summary.p50_latency_ms
+
+
+async def test_judge_never_falls_back_to_another_model(index, models_yaml, tmp_path):
+    # A failing judge leaves answers unjudged; it must not be silently replaced by another model.
+    from eval.runner import JudgePanel, evaluate, load_scenarios
+    fake = FakeLLM(fail_models={"down-rl"})
+    rt = runtime(index, models_yaml, tmp_path, fake)
+    scenarios = load_scenarios(ROOT / "eval/scenarios.jsonl")[:2]
+    summary = await evaluate(rt, scenarios, JudgePanel(primary="down-rl", attempts=1), concurrency=2)
+    assert summary.ok == 2 and summary.unjudged == 2 and summary.judges == {}
+    assert {m for m, step in fake.calls if step == "judge"} <= {"down-rl"}   # nobody else graded
+    assert all(r.judge_model == "" for r in summary.results)
 
 
 async def test_ui_routes(index, models_yaml, tmp_path):

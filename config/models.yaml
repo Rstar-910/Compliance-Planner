@@ -5,7 +5,9 @@
 #
 # Required per model: id, api, base_url, api_key_env, model, price_per_million_tokens, limits.
 # Optional: timeout_s (60), max_output_tokens (4096), json_mode (true: send response_format=json_object),
-#           max_tokens_param ("max_tokens"), temperature (0), extra_body ({}), limits.max_concurrency.
+#           max_tokens_param ("max_tokens"), temperature (0), extra_body ({}), limits.max_concurrency,
+#           family (vendor prefix of `model`; the eval judge never grades its own family),
+#           judge_only (false: true = eval judge only, never a pipeline candidate or fallback).
 #
 # Prices are list prices in USD per million tokens (check your provider's pricing page) - they drive
 # cost accounting, budget caps and the optimizer even when you develop on a free tier.
@@ -68,6 +70,7 @@ models:
     base_url: https://integrate.api.nvidia.com/v1
     api_key_env: NVIDIA_API_KEY
     model: nvidia/nemotron-3-ultra-550b-a55b
+    family: nemotron        # the judge never grades its own family's answers
     price_per_million_tokens: {input: 0.60, output: 2.40}   # assumed - verify
     limits: {requests_per_minute: 40, tokens_per_minute: 400000}
     timeout_s: 120
@@ -80,7 +83,7 @@ models:
     model: stepfun-ai/step-5-preview
     price_per_million_tokens: {input: 0.50, output: 2.00}   # assumed - verify
     limits: {requests_per_minute: 40, tokens_per_minute: 400000}
-    timeout_s: 120
+    timeout_s: 300   # judge: reasoning model slows under parallel load (120 s timed out)
     extra_body: {reasoning_effort: low}   # ignores enable_thinking; low effort halves reasoning
 
   - id: nv-nemotron-super
@@ -88,6 +91,7 @@ models:
     base_url: https://integrate.api.nvidia.com/v1
     api_key_env: NVIDIA_API_KEY
     model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    family: nemotron        # the judge never grades its own family's answers
     price_per_million_tokens: {input: 0.20, output: 0.80}   # assumed - verify
     limits: {requests_per_minute: 40, tokens_per_minute: 400000}
     timeout_s: 90
@@ -99,7 +103,8 @@ models:
     api_key_env: NVIDIA_API_KEY
     model: minimaxai/minimax-m3.1-flash
     price_per_million_tokens: {input: 0.20, output: 1.10}   # assumed - verify
-    limits: {requests_per_minute: 40, tokens_per_minute: 400000}
+    limits: {requests_per_minute: 40, tokens_per_minute: 400000, max_concurrency: 4}   # 429s at 10 in flight
+    judge_only: true      # eval judge (most accurate in our check); not a pipeline candidate
     timeout_s: 90
 
   - id: nv-nemotron-lightning
@@ -107,6 +112,7 @@ models:
     base_url: https://integrate.api.nvidia.com/v1
     api_key_env: NVIDIA_API_KEY
     model: nvidia/nemotron-3.5-lightning-30b-a3b
+    family: nemotron        # the judge never grades its own family's answers
     price_per_million_tokens: {input: 0.05, output: 0.20}   # assumed - verify
     limits: {requests_per_minute: 40, tokens_per_minute: 400000}
     timeout_s: 90
@@ -117,11 +123,13 @@ models:
     base_url: https://integrate.api.nvidia.com/v1
     api_key_env: NVIDIA_API_KEY
     model: nvidia/nemotron-3.5-bolt-e4b
+    family: nemotron        # the judge never grades its own family's answers
     price_per_million_tokens: {input: 0.02, output: 0.08}   # assumed - verify
     limits: {requests_per_minute: 40, tokens_per_minute: 400000}
     timeout_s: 60
 
-  # Disabled: timed out (180 s) on every call on the trial endpoint.
+  # Not usable on the trial endpoint (Dec 2026): always reasons (enable_thinking/reasoning_effort
+  # are ignored or rejected) at 5-10 tokens/s, so judge calls took 2-10 min or timed out.
   # - id: nv-mistral-large
   #   api: openai
   #   base_url: https://integrate.api.nvidia.com/v1
@@ -129,9 +137,9 @@ models:
   #   model: mistralai/mistral-large-4-1t-a52b
   #   price_per_million_tokens: {input: 2.00, output: 6.00}   # assumed - verify
   #   limits: {requests_per_minute: 40, tokens_per_minute: 400000}
-  #   json_mode: false          # JSON mode timed out; plain output + our parser works
-  #   timeout_s: 180
-
+  #   json_mode: false
+  #   timeout_s: 300
+  #   judge_only: true
 
   # ---- Anthropic (Messages API) -----------------------------------------------------------
   - id: claude-haiku

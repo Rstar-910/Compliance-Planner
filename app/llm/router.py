@@ -238,7 +238,10 @@ class LLMRouter:
                 if not billed:
                     await self.ledger.release(reservation)
 
-            self.breakers[cfg.id].failure()
+            # A 429 means "slow down", not "broken": the limiter pause below handles it. Counting it
+            # toward the breaker made a burst of 429s lock a healthy model out for the cooldown.
+            if not (isinstance(last, RateLimitError) and last.retryable):
+                self.breakers[cfg.id].failure()
             attempts.append(f"{cfg.id}:{last.kind}")
             if isinstance(last, RateLimitError) and not last.retryable and last.retry_after:
                 self.limiters[cfg.id].pause(last.retry_after, "daily")   # daily cap: skip meanwhile

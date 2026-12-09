@@ -57,6 +57,16 @@ class ModelConfig(BaseModel):
     max_tokens_param: str = "max_tokens"   # some OpenAI models want "max_completion_tokens"
     temperature: float | None = 0.0
     extra_body: dict = Field(default_factory=dict)  # merged into the request body
+    # Model family, so the judge never grades answers written by its own family (self-preference).
+    # Defaults to the vendor prefix of `model` ("nvidia/nemotron-..." -> "nvidia").
+    family: str | None = None
+    judge_only: bool = False   # used only as an eval judge: never a pipeline candidate or fallback
+
+    @property
+    def family_name(self) -> str:
+        if self.family:
+            return self.family
+        return (self.model.split("/")[0] if "/" in self.model else self.model.split("-")[0]).lower()
 
     @property
     def api_key(self) -> str | None:
@@ -145,6 +155,7 @@ def load_selection(path: Path, models: dict[str, ModelConfig], steps: list[str])
     and drops ids that are no longer in models.yaml so a changed model set never crashes."""
     raw = load_yaml(path).get("steps", {}) if path.exists() else {}
     # Before optimize has run: quality-first (priciest model first, as a proxy for capability).
+    models = {k: v for k, v in models.items() if not v.judge_only}
     default_chain = sorted(models, key=lambda m: -(models[m].price_per_million_tokens.output
                                                    + models[m].price_per_million_tokens.input))
     # Models without a key can't answer; leave them out (unless nothing is configured at all,

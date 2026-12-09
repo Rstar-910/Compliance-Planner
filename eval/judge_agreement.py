@@ -1,6 +1,6 @@
 """Measure judge reliability: grade the same saved answers with two judge models and compare.
 
-    python -m eval.judge_agreement reports/eval.answers.jsonl --judges groq-gpt-oss-20b gemini-flash-lite
+    python -m eval.judge_agreement reports/eval.answers.jsonl --judges nv-nemotron-super nv-minimax-flash
 
 Reports each judge's accuracy and the per-key-point agreement (covered / not covered).
 """
@@ -36,7 +36,7 @@ async def main():
         async with sem:
             sc = scen[r["id"]]
             det = scoring.deterministic_checks(sc, r["answer"], rt.index.pages)
-            verdict, _ = await judge(rt, [j], sc, det["items"])
+            verdict, _ = await judge(rt, j, sc, det["items"])
             if verdict is None:
                 return None
             ids = {i["id"] for i in det["items"]}

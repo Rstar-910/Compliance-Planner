@@ -172,6 +172,20 @@ async def test_router_circuit_breaker_opens():
     assert fake.calls.count("a") == n  # breaker open: 'a' not even tried
 
 
+async def test_rate_limit_bursts_do_not_open_the_breaker():
+    # 429 = "slow down", not "broken": a burst of them must not lock a healthy model out.
+    r, fake = router([mk("a")], {"a": [RateLimitError("429", retry_after=0.001)] * 5 + ["ok"]},
+                     breaker_failures=3, breaker_cooldown_s=60)
+    for _ in range(2):
+        try:
+            await r.chat("s", ["a"], REQ, RequestBudget(None))
+        except AllModelsFailed:
+            pass
+    assert r.breakers["a"].allow()
+    res = await r.chat("s", ["a"], REQ, RequestBudget(None))
+    assert res.model_id == "a"
+
+
 async def test_router_budget_falls_back_to_cheaper_then_fails_cleanly():
     pricey, cheap = mk("pricey", 1000, 1000), mk("cheap", 0.1, 0.1)
     r, fake = router([pricey, cheap], {"pricey": ["ok"], "cheap": ["ok"]})

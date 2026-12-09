@@ -7,6 +7,7 @@ import json
 import logging
 import statistics
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from app.config import StepSelection
 from app.llm.budget import RequestBudget
 from app.llm.types import AllModelsFailed, BudgetExceeded, ChatRequest
 from app.pipeline.planner import PipelineError, parse_json
+from app.pipeline.prompts import JSON_REPAIR
 from app.runtime import Runtime
 from eval import scoring
 
@@ -48,6 +50,7 @@ class ScenarioResult:
     judge_cost_usd: float = 0.0
     latency_ms: float = 0.0
     models: str = ""
+    judge_model: str = ""          # the model that graded this answer (empty if unjudged)
     calls: list = field(default_factory=list)   # per LLM call: step, model, in, out, cached
     answer: dict = field(default_factory=dict)
     judge: dict = field(default_factory=dict)   # raw judge verdict (for diagnosis)
@@ -68,6 +71,7 @@ class EvalSummary:
     p50_latency_ms: float
     p95_latency_ms: float
     judge_cost_usd: float
+    judges: dict                   # judge model -> number of answers it graded
     results: list[ScenarioResult]
 
     def row(self) -> dict:
@@ -82,21 +86,67 @@ def _pct(xs, q):
     return xs[k]
 
 
-async def judge(rt: Runtime, judge_chain: list[str], scenario: dict, items: list[dict]) -> tuple[dict | None, float]:
+@dataclass
+class JudgePanel:
+    """Who grades an answer.
+
+    Consistency rules: (1) one fixed judge model, never a silent fallback to a different model;
+    a judge that keeps failing leaves the scenario "unjudged" (excluded from the means and counted),
+    so every reported score comes from the same grader. (2) No model grades its own family's work
+    (LLM judges favour their own family's writing): if the answer was drafted by the primary judge's
+    family, the alternate judge grades it instead. eval.judge_agreement measures how closely the
+    two judges agree.
+    """
+    primary: str
+    alternate: str | None = None
+    families: dict[str, str] = field(default_factory=dict)   # model id -> family
+    attempts: int = 3                                        # tries on the same judge
+
+    def pick(self, draft_model: str | None) -> str:
+        fam = self.families.get(draft_model or "")
+        if fam and self.alternate and fam == self.families.get(self.primary):
+            if self.families.get(self.alternate) == fam:
+                log.warning("judge %s and alternate %s are both from the draft model's family %s",
+                            self.primary, self.alternate, fam)
+            return self.alternate
+        return self.primary
+
+    @property
+    def models(self) -> list[str]:
+        return [m for m in (self.primary, self.alternate) if m]
+
+
+async def judge(rt: Runtime, judge_model: str, scenario: dict, items: list[dict],
+                attempts: int = 3) -> tuple[dict | None, float]:
+    """Grade one answer with exactly `judge_model`. Returns (verdict or None, cost)."""
     budget = RequestBudget(cap_usd=None)
     req = ChatRequest(messages=[{"role": "system", "content": scoring.JUDGE_SYSTEM},
                                 {"role": "user", "content": scoring.judge_user(scenario, items)}],
                       max_tokens=4000, json_mode=True)
-    try:
-        res = await rt.router.chat("judge", judge_chain, req, budget)
-        return parse_json(res.text), sum(c.cost_usd for c in budget.calls)
-    except (ValueError, AllModelsFailed) as e:
-        log.warning("judge failed for %s: %s", scenario["id"], e)
-        return None, sum(c.cost_usd for c in budget.calls)
+    cost = lambda: sum(c.cost_usd for c in budget.calls)
+    for attempt in range(attempts):
+        try:
+            res = await rt.router.chat("judge", [judge_model], req, budget)
+        except AllModelsFailed as e:
+            log.warning("judge %s failed for %s (attempt %d/%d): %s", judge_model, scenario["id"],
+                        attempt + 1, attempts, str(e)[:200])
+            if e.kind == "quota_exhausted" or attempt == attempts - 1:
+                return None, cost()
+            await asyncio.sleep(35 * (attempt + 1))   # longer than the breaker cooldown (30 s)
+            continue
+        try:
+            return parse_json(res.text), cost()
+        except ValueError:
+            log.warning("judge %s returned invalid JSON for %s; asking again", judge_model, scenario["id"])
+            # A changed request (not a cache hit): show the bad reply and ask for JSON only.
+            req = ChatRequest(messages=req.messages[:2] + [{"role": "assistant", "content": res.text[:6000]},
+                                                           {"role": "user", "content": JSON_REPAIR}],
+                              max_tokens=4000, json_mode=True)
+    return None, cost()
 
 
 async def run_one(rt: Runtime, scenario: dict, selection: dict[str, StepSelection] | None,
-                  judge_chain: list[str], per_answer_cap: float | None) -> ScenarioResult:
+                  panel: JudgePanel, per_answer_cap: float | None) -> ScenarioResult:
     budget = RequestBudget(cap_usd=per_answer_cap)
     t0 = time.perf_counter()
     try:
@@ -117,7 +167,9 @@ async def run_one(rt: Runtime, scenario: dict, selection: dict[str, StepSelectio
                               latency_ms=(time.perf_counter() - t0) * 1000)
     trace = answer.pop("_trace", {})
     det = scoring.deterministic_checks(scenario, answer, rt.index.pages)
-    verdict, judge_cost = await judge(rt, judge_chain, scenario, det["items"])
+    draft_model = next((m["model"] for m in answer["usage"]["models"] if m["step"] == "draft"), None)
+    judge_model = panel.pick(draft_model)
+    verdict, judge_cost = await judge(rt, judge_model, scenario, det["items"], attempts=panel.attempts)
     scores = scoring.combine(scenario, det, verdict)
     raw_total, raw_bad = scoring.raw_draft_grounding(trace, rt.index.pages)
     return ScenarioResult(
@@ -127,10 +179,11 @@ async def run_one(rt: Runtime, scenario: dict, selection: dict[str, StepSelectio
         raw_ungrounded=raw_bad, cost_usd=trace.get("nominal_cost_usd", answer["usage"]["cost_usd"]),
         judge_cost_usd=judge_cost, latency_ms=trace.get("nominal_latency_ms", answer["usage"]["latency_ms"]),
         models=",".join(f"{m['step']}={m['model']}" for m in answer["usage"]["models"]),
-        calls=trace.get("calls", []), answer=answer, judge=verdict or {}, trace=trace)
+        calls=trace.get("calls", []), answer=answer, judge=verdict or {}, trace=trace,
+        judge_model=judge_model if verdict is not None else "")
 
 
-async def evaluate(rt: Runtime, scenarios: list[dict], judge_chain: list[str],
+async def evaluate(rt: Runtime, scenarios: list[dict], panel: JudgePanel,
                    selection: dict[str, StepSelection] | None = None, concurrency: int = 4,
                    per_answer_cap: float | None = None) -> EvalSummary:
     sem = asyncio.Semaphore(concurrency)
@@ -141,7 +194,7 @@ async def evaluate(rt: Runtime, scenarios: list[dict], judge_chain: list[str],
             if stop:
                 return None   # a daily quota or the money ran out: don't start new scenarios
             try:
-                return await run_one(rt, s, selection, judge_chain, per_answer_cap)
+                return await run_one(rt, s, selection, panel, per_answer_cap)
             except (QuotaExhausted, BudgetExceeded) as e:
                 stop.append(e)
                 return None
@@ -174,6 +227,7 @@ def summarize(results: list[ScenarioResult]) -> EvalSummary:
         p50_latency_ms=_pct([r.latency_ms for r in ok], 0.5),
         p95_latency_ms=_pct([r.latency_ms for r in ok], 0.95),
         judge_cost_usd=sum(r.judge_cost_usd for r in results),
+        judges=dict(Counter(r.judge_model for r in ok if r.judge_model)),
         results=results,
     )
 
@@ -182,7 +236,7 @@ def write_results_csv(path: Path, summary: EvalSummary) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     cols = ["id", "ok", "error", "judged", "quality", "accuracy", "citation_recall", "hallucination_rate", "claims",
             "bad_claims", "stale_claims", "raw_claims", "raw_ungrounded", "cost_usd", "judge_cost_usd",
-            "latency_ms", "models"]
+            "latency_ms", "models", "judge_model"]
     with open(path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()

@@ -25,20 +25,27 @@ def _setup_logging():
 
 
 def _strongest(models) -> str:
-    avail = [m for m, c in models.items() if c.available]
+    avail = [m for m, c in models.items() if c.available and not c.judge_only]
     if not avail:
         sys.exit("error: no model in models.yaml has its API key set (see .env.example)")
     p = lambda m: models[m].price_per_million_tokens
     return max(avail, key=lambda m: p(m).input + 3 * p(m).output)
 
 
-def _judge_chain(models, judge: str | None) -> list[str]:
-    first = judge or _strongest(models)
-    if first not in models:
-        sys.exit(f"error: judge model '{first}' is not in models.yaml")
-    p = lambda m: models[m].price_per_million_tokens
-    rest = sorted((m for m in models if m != first), key=lambda m: -(p(m).input + 3 * p(m).output))
-    return [first] + rest
+def _judge_panel(models, pipeline_path, judge: str | None, alternate: str | None):
+    """The eval judge: config/pipeline.yaml `judge:` (CLI flags override). One fixed model, plus an
+    alternate that grades answers drafted by the primary judge's own model family."""
+    from eval.runner import JudgePanel
+    cfg = load_pipeline(pipeline_path).get("judge", {}) or {}
+    primary = judge or cfg.get("model") or _strongest(models)
+    alt = alternate or cfg.get("alternate")
+    for m in filter(None, (primary, alt)):
+        if m not in models:
+            sys.exit(f"error: judge model '{m}' is not in models.yaml")
+        if not models[m].available:
+            sys.exit(f"error: judge model '{m}' has no API key ({models[m].api_key_env} not set)")
+    return JudgePanel(primary=primary, alternate=alt, attempts=int(cfg.get("attempts", 3)),
+                      families={k: v.family_name for k, v in models.items()})
 
 
 # ---------------------------------------------------------------- ingest
@@ -64,7 +71,9 @@ def evaluate_main():
     ap.add_argument("--eval", default="eval/scenarios.jsonl")
     ap.add_argument("--out", default="reports/eval.csv")
     ap.add_argument("--limit", type=int, default=0, help="only the first N scenarios")
-    ap.add_argument("--judge", default=None, help="model id used as judge (default: strongest available)")
+    ap.add_argument("--judge", default=None, help="judge model id (default: pipeline.yaml judge.model)")
+    ap.add_argument("--judge-alt", default=None,
+                    help="judge for answers drafted by the judge's own family (default: judge.alternate)")
     ap.add_argument("--budget-usd", type=float, default=float(os.environ.get("EVAL_BUDGET_USD", "3")),
                     help="hard cap on money this run may spend (pipeline + judge)")
     ap.add_argument("--concurrency", type=int, default=4)
@@ -82,11 +91,11 @@ def evaluate_main():
         scenarios = scenarios[: args.limit]
     cache = ResponseCache(ROOT / "reports/cache/llm_cache.jsonl") if args.cache else None
     rt = build_runtime(s, ledger=BudgetLedger(args.budget_usd), cache=cache)
-    judge_chain = _judge_chain(rt.router.models, args.judge)
+    panel = _judge_panel(rt.router.models, s.pipeline_path, args.judge, args.judge_alt)
 
     async def go():
         try:
-            return await evaluate(rt, scenarios, judge_chain, concurrency=args.concurrency,
+            return await evaluate(rt, scenarios, panel, concurrency=args.concurrency,
                                   per_answer_cap=s.max_cost_per_request_usd)
         finally:
             await rt.router.aclose()
@@ -103,7 +112,7 @@ def evaluate_main():
                                 "judge": r.judge, "trace": r.trace}) + "\n")
     row = summary.row()
     row["models"] = {k: v.chain[:1] for k, v in rt.planner.selection.items()}
-    row["judge"] = judge_chain[0]
+    row["judge"] = {"primary": panel.primary, "alternate": panel.alternate}
     row["eval_spend_usd"] = round(rt.ledger.spent_usd, 6)
     (out.with_suffix(".summary.json")).write_text(json.dumps(row, indent=2))
     print(json.dumps(row, indent=2))
@@ -146,7 +155,8 @@ def optimize_main():
     ap.add_argument("--eval", default="eval/scenarios.jsonl")
     ap.add_argument("--min-quality", type=float, default=0.8)
     ap.add_argument("--budget-usd", type=float, default=5.0, help="hard cap on money the search may spend")
-    ap.add_argument("--judge", default=None)
+    ap.add_argument("--judge", default=None, help="judge model id (default: pipeline.yaml judge.model)")
+    ap.add_argument("--judge-alt", default=None, help="judge for answers drafted by the judge's own family")
     ap.add_argument("--dev-size", type=int, default=6)
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--selected-out", default="config/selected.yaml")
@@ -168,14 +178,15 @@ def optimize_main():
     ledger = BudgetLedger(args.budget_usd)
     cache = None if args.no_cache else ResponseCache(ROOT / "reports/cache/llm_cache.jsonl")
     rt = build_runtime(s, ledger=ledger, cache=cache)
-    models = {k: v for k, v in rt.router.models.items() if k not in set(args.exclude)}
-    judge_chain = _judge_chain(models, args.judge)
+    panel = _judge_panel(rt.router.models, s.pipeline_path, args.judge, args.judge_alt)
+    # Judge-only models are graders, never candidates.
+    models = {k: v for k, v in rt.router.models.items() if k not in set(args.exclude) and not v.judge_only}
     optional = {k for k, v in load_pipeline(s.pipeline_path).get("steps", {}).items() if v.get("optional")}
 
     async def eval_fn(combo: dict[str, str], subset: list[dict]):
         # No fallbacks while measuring: a failing model must count as a failure, not be hidden.
         selection = {step: StepSelection(model=m) for step, m in combo.items()}
-        return await evaluate(rt, subset, judge_chain, selection=selection, concurrency=args.concurrency,
+        return await evaluate(rt, subset, panel, selection=selection, concurrency=args.concurrency,
                               per_answer_cap=None)
 
     async def go():
@@ -196,7 +207,8 @@ def optimize_main():
     selection = search.fallbacks(result.selected)
     ref = next((t for t in search.trials if t.status == "reference"), None)
     chosen = next((t for t in reversed(search.trials) if t.stage == "full" and t.combo == result.selected), ref)
-    meta = {"min_quality": args.min_quality, "met_bar": result.met_bar, "judge": judge_chain[0],
+    meta = {"min_quality": args.min_quality, "met_bar": result.met_bar,
+            "judge": {"primary": panel.primary, "alternate": panel.alternate},
             "search_spend_usd": round(ledger.spent_usd, 6),
             "reference_cost_per_answer": ref.cost_per_answer if ref else None,
             "selected_cost_per_answer": chosen.cost_per_answer if chosen else None,

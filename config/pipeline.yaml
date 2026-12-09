@@ -8,6 +8,13 @@ steps:
     max_tokens: 1500
     optional: true        # the optimizer may set it to "skip" if quality holds without it
 
+# Eval judge (evaluate / optimize only). One fixed model, never a silent fallback to another one:
+# if it keeps failing, the scenario is reported as "unjudged" and left out of the means.
+judge:
+  model: nv-minimax-flash        # grades every answer; judge-only, so it never grades its own work
+  # alternate: <model id>        # optional: grades answers drafted by the judge's own model family
+  attempts: 3                    # tries on the same judge before giving up
+
 retrieval:
   max_chunks: 24          # excerpts shown to the drafting model
   top_per_query: 30       # candidates per query per retriever before fusion
