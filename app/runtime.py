@@ -40,9 +40,9 @@ def build_runtime(s: Settings | None = None, ledger: BudgetLedger | None = None,
     pipeline_cfg = load_pipeline(s.pipeline_path)
     selection = load_selection(s.selected_path, models, STEPS)
     if ledger is None:
-        ledger = BudgetLedger(s.budget_total_usd, persist_path=s.ledger_path)
+        ledger = BudgetLedger(s.total_budget_usd, persist_path=s.ledger_path)
     kw = {"call": call} if call else {}
-    router = LLMRouter(models, ledger, policy=RetryPolicy(max_attempts=s.max_attempts, max_queue_wait_s=s.max_queue_wait_s,
+    router = LLMRouter(models, ledger, policy=RetryPolicy(max_attempts=s.max_retries + 1, max_queue_wait_s=s.max_queue_wait_s,
                                                         max_retry_after_s=min(s.max_queue_wait_s, 120.0)),
                        breaker_failures=s.breaker_failures, breaker_cooldown_s=s.breaker_cooldown_s,
                        cache=cache, **kw)

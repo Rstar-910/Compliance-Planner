@@ -41,7 +41,7 @@ models:
 
 def runtime(index, models_yaml, tmp_path, fake, total=10.0, per_request=1.0):
     s = load_settings().model_copy(update={"selected_path": tmp_path / "none.yaml",
-                                           "max_cost_per_request_usd": per_request})
+                                           "per_request_cap_usd": per_request})
     return build_runtime(s, ledger=BudgetLedger(total), index=index, models_path=models_yaml, call=fake)
 
 

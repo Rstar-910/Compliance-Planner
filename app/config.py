@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -30,6 +31,10 @@ def _expand_env(value):
     return value
 
 
+def llm_timeout_s() -> float:
+    return float(os.environ.get("LLM_TIMEOUT_S", "60"))
+
+
 class Price(BaseModel):
     input: float = 0.0   # USD per million input tokens
     output: float = 0.0  # USD per million output tokens
@@ -51,7 +56,7 @@ class ModelConfig(BaseModel):
     price_per_million_tokens: Price = Field(default_factory=Price)
     limits: Limits = Field(default_factory=Limits)
     # Optional knobs (all have safe defaults):
-    timeout_s: float = 60.0
+    timeout_s: float = Field(default_factory=llm_timeout_s)   # default: LLM_TIMEOUT_S (60)
     max_output_tokens: int = 4096
     json_mode: bool = True                 # send response_format=json_object (OpenAI API only)
     max_tokens_param: str = "max_tokens"   # some OpenAI models want "max_completion_tokens"
@@ -98,10 +103,12 @@ class Settings(BaseModel):
     docs_dir: Path
     index_dir: Path
     ledger_path: Path
-    budget_total_usd: float
-    max_cost_per_request_usd: float
+    total_budget_usd: float
+    per_request_cap_usd: float
     request_timeout_s: float
-    max_attempts: int
+    max_retries: int          # retries per model after the first attempt (then fall back)
+    llm_timeout_s: float      # per-call timeout for models without their own timeout_s
+    as_of_date: date          # rules "in force" are judged as of this date
     max_queue_wait_s: float
     breaker_failures: int
     breaker_cooldown_s: float
@@ -120,14 +127,22 @@ def load_settings() -> Settings:
         docs_dir=_path("DOCS_DIR", "documents"),
         index_dir=_path("INDEX_DIR", "data/index"),
         ledger_path=_path("LEDGER_PATH", "data/ledger.sqlite"),
-        budget_total_usd=float(os.environ.get("BUDGET_TOTAL_USD", "10")),
-        max_cost_per_request_usd=float(os.environ.get("MAX_COST_PER_REQUEST_USD", "0.10")),
+        total_budget_usd=float(os.environ.get("TOTAL_BUDGET_USD", "5.00")),
+        per_request_cap_usd=float(os.environ.get("PER_REQUEST_CAP_USD", "0.05")),
         request_timeout_s=float(os.environ.get("REQUEST_TIMEOUT_S", "180")),
-        max_attempts=int(os.environ.get("LLM_MAX_ATTEMPTS", "3")),
+        max_retries=int(os.environ.get("MAX_RETRIES", "2")),
+        llm_timeout_s=llm_timeout_s(),
+        as_of_date=as_of_date(),
         max_queue_wait_s=float(os.environ.get("LLM_MAX_QUEUE_WAIT_S", "30")),
         breaker_failures=int(os.environ.get("BREAKER_FAILURES", "5")),
         breaker_cooldown_s=float(os.environ.get("BREAKER_COOLDOWN_S", "30")),
     )
+
+
+def as_of_date() -> date:
+    """AS_OF_DATE (YYYY-MM-DD) decides which rules are in force; default: today."""
+    v = os.environ.get("AS_OF_DATE", "").strip()
+    return date.fromisoformat(v) if v else date.today()
 
 
 def load_yaml(path: Path) -> dict:

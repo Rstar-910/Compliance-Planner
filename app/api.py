@@ -138,7 +138,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     @app.post("/v1/plan")
     async def plan(req: PlanRequest):
         rt: Runtime = app.state.rt
-        server_cap = rt.settings.max_cost_per_request_usd
+        server_cap = rt.settings.per_request_cap_usd
         cap = min(req.max_cost_usd, server_cap) if req.max_cost_usd else server_cap
         budget = RequestBudget(cap_usd=cap)
         try:

@@ -37,7 +37,7 @@ services:
       SELECTED_CONFIG: config/selected.chaos.yaml
       FAKE_LLM_URL: http://fake-llm:9000/v1
       LEDGER_PATH: /tmp/chaos-ledger.sqlite
-      BUDGET_TOTAL_USD: "100"
+      TOTAL_BUDGET_USD: "100"
 
 volumes:
   state:

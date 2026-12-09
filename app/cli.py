@@ -96,7 +96,7 @@ def evaluate_main():
     async def go():
         try:
             return await evaluate(rt, scenarios, panel, concurrency=args.concurrency,
-                                  per_answer_cap=s.max_cost_per_request_usd)
+                                  per_answer_cap=s.per_request_cap_usd)
         finally:
             await rt.router.aclose()
 

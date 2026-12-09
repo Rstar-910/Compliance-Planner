@@ -166,7 +166,7 @@ scenario ─► analyze (LLM: actors, issues, 4-6 search queries)
   - 400 and 401 skip straight to the next model.
   - A per-model circuit breaker opens after repeated failures.
 - **Cost caps:**
-  - A per-request cap (`MAX_COST_PER_REQUEST_USD`, which a request's `max_cost_usd` can lower) and a total budget (`BUDGET_TOTAL_USD`, persisted in SQLite).
+  - A per-request cap (`PER_REQUEST_CAP_USD`, which a request's `max_cost_usd` can lower) and a total budget (`TOTAL_BUDGET_USD`, persisted in SQLite).
   - Before every call, the worst-case cost (estimated input plus `max_tokens` output) is reserved against both caps under one lock. If it doesn't fit, the request fails cleanly with **HTTP 402** before any money is spent.
   - After the call, the actual cost is committed. Timed-out or cancelled calls are charged the reservation, because the provider may still bill them.
 - **Under parallel load:** totals stay exact because all accounting goes through that one lock.
