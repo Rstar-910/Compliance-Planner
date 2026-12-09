@@ -3,9 +3,9 @@ steps:
   analyze:
     max_tokens: 500
   draft:
-    max_tokens: 2200
+    max_tokens: 4000      # models with tight per-minute token limits cap this via max_output_tokens
   verify:
-    max_tokens: 800
+    max_tokens: 1500
     optional: true        # the optimizer may set it to "skip" if quality holds without it
 
 retrieval:

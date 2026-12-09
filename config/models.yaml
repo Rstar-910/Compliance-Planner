@@ -19,6 +19,7 @@ models:
     model: openai/gpt-oss-20b
     price_per_million_tokens: {input: 0.075, output: 0.30}
     limits: {requests_per_minute: 30, tokens_per_minute: 8000, tokens_per_day: 200000}
+    max_output_tokens: 2200   # prompt (~6k) + max_tokens must fit the 8k tokens/min limit
     extra_body: {reasoning_effort: low}
 
   - id: groq-gpt-oss-120b
@@ -28,6 +29,7 @@ models:
     model: openai/gpt-oss-120b
     price_per_million_tokens: {input: 0.15, output: 0.60}
     limits: {requests_per_minute: 30, tokens_per_minute: 8000, tokens_per_day: 200000}
+    max_output_tokens: 2200   # prompt (~6k) + max_tokens must fit the 8k tokens/min limit
     extra_body: {reasoning_effort: low}
 
   - id: groq-qwen-27b
@@ -58,6 +60,78 @@ models:
     limits: {requests_per_minute: 5, tokens_per_minute: 250000}
     timeout_s: 90
     extra_body: {reasoning_effort: low}       # thinking tokens count against max_tokens
+
+  # ---- NVIDIA build.nvidia.com (NIM, OpenAI-compatible). Free trial key, no card; ~40 requests/min
+  # per model, no daily token cap. Trial is free: prices are assumed paid list prices - verify.
+  - id: nv-nemotron-ultra
+    api: openai
+    base_url: https://integrate.api.nvidia.com/v1
+    api_key_env: NVIDIA_API_KEY
+    model: nvidia/nemotron-3-ultra-550b-a55b
+    price_per_million_tokens: {input: 0.60, output: 2.40}   # assumed - verify
+    limits: {requests_per_minute: 40, tokens_per_minute: 400000}
+    timeout_s: 120
+    extra_body: {chat_template_kwargs: {enable_thinking: false}}   # hidden reasoning ate max_tokens -> empty answers
+
+  - id: nv-step-5
+    api: openai
+    base_url: https://integrate.api.nvidia.com/v1
+    api_key_env: NVIDIA_API_KEY
+    model: stepfun-ai/step-5-preview
+    price_per_million_tokens: {input: 0.50, output: 2.00}   # assumed - verify
+    limits: {requests_per_minute: 40, tokens_per_minute: 400000}
+    timeout_s: 120
+    extra_body: {reasoning_effort: low}   # ignores enable_thinking; low effort halves reasoning
+
+  - id: nv-nemotron-super
+    api: openai
+    base_url: https://integrate.api.nvidia.com/v1
+    api_key_env: NVIDIA_API_KEY
+    model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    price_per_million_tokens: {input: 0.20, output: 0.80}   # assumed - verify
+    limits: {requests_per_minute: 40, tokens_per_minute: 400000}
+    timeout_s: 90
+    extra_body: {chat_template_kwargs: {enable_thinking: false}}   # hidden reasoning ate max_tokens -> empty answers
+
+  - id: nv-minimax-flash
+    api: openai
+    base_url: https://integrate.api.nvidia.com/v1
+    api_key_env: NVIDIA_API_KEY
+    model: minimaxai/minimax-m3.1-flash
+    price_per_million_tokens: {input: 0.20, output: 1.10}   # assumed - verify
+    limits: {requests_per_minute: 40, tokens_per_minute: 400000}
+    timeout_s: 90
+
+  - id: nv-nemotron-lightning
+    api: openai
+    base_url: https://integrate.api.nvidia.com/v1
+    api_key_env: NVIDIA_API_KEY
+    model: nvidia/nemotron-3.5-lightning-30b-a3b
+    price_per_million_tokens: {input: 0.05, output: 0.20}   # assumed - verify
+    limits: {requests_per_minute: 40, tokens_per_minute: 400000}
+    timeout_s: 90
+    extra_body: {chat_template_kwargs: {enable_thinking: false}}   # hidden reasoning ate max_tokens -> empty answers
+
+  - id: nv-nemotron-bolt
+    api: openai
+    base_url: https://integrate.api.nvidia.com/v1
+    api_key_env: NVIDIA_API_KEY
+    model: nvidia/nemotron-3.5-bolt-e4b
+    price_per_million_tokens: {input: 0.02, output: 0.08}   # assumed - verify
+    limits: {requests_per_minute: 40, tokens_per_minute: 400000}
+    timeout_s: 60
+
+  # Disabled: timed out (180 s) on every call on the trial endpoint.
+  # - id: nv-mistral-large
+  #   api: openai
+  #   base_url: https://integrate.api.nvidia.com/v1
+  #   api_key_env: NVIDIA_API_KEY
+  #   model: mistralai/mistral-large-4-1t-a52b
+  #   price_per_million_tokens: {input: 2.00, output: 6.00}   # assumed - verify
+  #   limits: {requests_per_minute: 40, tokens_per_minute: 400000}
+  #   json_mode: false          # JSON mode timed out; plain output + our parser works
+  #   timeout_s: 180
+
 
   # ---- Anthropic (Messages API) -----------------------------------------------------------
   - id: claude-haiku
