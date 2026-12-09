@@ -72,9 +72,9 @@ def test_validates_request_locally():
 
 
 @pytest.mark.parametrize("status,type_,exc", [
-    (400, "invalid_request", InvalidRequestError),
+    (422, "invalid_request", InvalidRequestError),
     (402, "budget_exceeded", BudgetExceededError),
-    (504, "timeout", TimeoutError),
+    (504, "upstream_timeout", TimeoutError),
     (500, "internal_error", ServerError),
 ])
 def test_non_retryable_errors_raise_immediately(status, type_, exc):
@@ -87,7 +87,7 @@ def test_non_retryable_errors_raise_immediately(status, type_, exc):
 def test_retries_rate_limit_then_succeeds_honouring_retry_after(monkeypatch):
     slept = []
     monkeypatch.setattr("compliance_planner_client.client.time.sleep", slept.append)
-    s = Script(err(429, "rate_limited", {"Retry-After": "2"}), err(503, "upstream_unavailable"),
+    s = Script(err(429, "rate_limited", {"Retry-After": "2"}), err(503, "service_unavailable"),
                httpx.Response(200, json=OK))
     r = sync_client(s).plan(SCEN)
     assert r.plan and len(s.requests) == 3 and slept[0] == 2.0
@@ -122,7 +122,7 @@ async def test_async_success_and_parallel():
 
 
 async def test_async_retry_and_budget_error():
-    s = Script(err(503, "upstream_unavailable"), httpx.Response(200, json=OK))
+    s = Script(err(503, "service_unavailable"), httpx.Response(200, json=OK))
     async with async_client(s) as c:
         assert (await c.plan(SCEN)).plan
     s2 = Script(err(402, "budget_exceeded"))

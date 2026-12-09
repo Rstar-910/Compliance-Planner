@@ -1,13 +1,19 @@
 """HTTP service.
 
-POST /v1/plan   {"scenario": "...", "max_cost_usd": 0.05}
-GET  /healthz
-GET  /v1/usage  global spend / token totals
+POST /v1/plan    {"scenario": "...", "max_cost_usd": 0.05}
+GET  /health     liveness + available models (/healthz is an alias)
+GET  /v1/models  loaded models (prices, limits, key present?) and the model chain per step
+GET  /v1/usage   global spend / token totals
 GET  /          minimal demo UI (app/static/index.html); /documents/<file> serves the source PDFs
 
 Errors are always {"error": {"type": "...", "message": "..."}}:
-  400 invalid_request | 402 budget_exceeded | 429 rate_limited | 502 upstream_invalid_output
-  503 upstream_unavailable | 504 timeout | 500 internal_error
+  422 invalid_request     bad or missing input
+  402 budget_exceeded     a call would cross the per-request cap or the total budget (checked before calling)
+  429 rate_limited        every usable model is rate-limited and waiting would exceed the timeout
+  502 upstream_error      all providers failed, or their output could not be parsed after one repair
+  503 service_unavailable no usable model (e.g. no API key set) or index not loaded
+  504 upstream_timeout    all models timed out after retries and fallback, or the request timed out
+  500 internal_error      unexpected bug
 """
 from __future__ import annotations
 
@@ -40,7 +46,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 class PlanRequest(BaseModel):
-    scenario: str = Field(min_length=10, max_length=8000)
+    scenario: str = Field(min_length=10, max_length=5000)
     max_cost_usd: float | None = Field(default=None, gt=0)
 
 
@@ -62,20 +68,31 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError):
         msg = "; ".join(f"{'.'.join(map(str, e['loc'][1:])) or 'body'}: {e['msg']}" for e in exc.errors())
-        return error(400, "invalid_request", msg or "invalid request body")
+        return error(422, "invalid_request", msg or "invalid request body")
 
     @app.exception_handler(Exception)
     async def _unhandled(_: Request, exc: Exception):
         log.exception("unhandled error")
         return error(500, "internal_error", "internal server error")
 
-    @app.get("/healthz")
-    async def healthz():
+    @app.get("/health")
+    @app.get("/healthz", include_in_schema=False)
+    async def health():
         rt: Runtime = app.state.rt
         return {"status": "ok",
                 "models_available": [m for m, c in rt.router.models.items() if c.available],
                 "steps": {k: v.chain[:3] for k, v in rt.planner.selection.items()},
                 "index_chunks": len(rt.index.chunks)}
+
+    @app.get("/v1/models")
+    async def models():
+        rt: Runtime = app.state.rt
+        return {"models": [{"id": m, "api": c.api, "model": c.model, "key_set": c.available,
+                            "judge_only": c.judge_only,
+                            "price_per_million_tokens": c.price_per_million_tokens.model_dump(),
+                            "limits": c.limits.model_dump(exclude_none=True)}
+                           for m, c in rt.router.models.items()],
+                "steps": {k: {"model": v.model, "fallbacks": v.fallbacks} for k, v in rt.planner.selection.items()}}
 
     @app.get("/v1/usage")
     async def usage():
@@ -155,12 +172,14 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 return error(429, "rate_limited", "all configured models are rate-limited; retry later",
                              headers={"Retry-After": "10"})
             if e.kind == "timeout":
-                return error(504, "timeout", "model providers timed out")
-            return error(503, "upstream_unavailable", str(e)[:500])
+                return error(504, "upstream_timeout", "model providers timed out after retries and fallback")
+            if e.kind == "no_model":
+                return error(503, "service_unavailable", f"no usable model: {str(e)[:400]}")
+            return error(502, "upstream_error", str(e)[:500])
         except PipelineError as e:
-            return error(502, "upstream_invalid_output", str(e))
+            return error(502, "upstream_error", str(e))
         except asyncio.TimeoutError:
-            return error(504, "timeout", f"request exceeded {rt.settings.request_timeout_s:.0f}s")
+            return error(504, "upstream_timeout", f"request exceeded {rt.settings.request_timeout_s:.0f}s")
 
     return app
 

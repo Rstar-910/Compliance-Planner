@@ -107,6 +107,8 @@ class AllModelsFailed(Exception):
             self.kind = "quota_exhausted"
         elif kinds and kinds <= {"budget"}:
             self.kind = "budget_exceeded"
+        elif kinds and kinds <= {"unavailable"}:
+            self.kind = "no_model"   # no usable model at all (e.g. every API key missing)
         elif kinds and kinds <= {"rate_limited", "unavailable", "circuit_open"}:
             self.kind = "rate_limited" if "rate_limited" in kinds else "upstream_unavailable"
         elif kinds and kinds <= {"timeout", "unavailable", "circuit_open"}:

@@ -113,7 +113,7 @@ async def test_api_ok_and_schema(index, models_yaml, tmp_path):
 async def test_api_validation_error(index, models_yaml, tmp_path):
     rt = runtime(index, models_yaml, tmp_path, FakeLLM())
     r = await call_api(rt, {"scenario": "short"})
-    assert r.status_code == 400 and r.json()["error"]["type"] == "invalid_request"
+    assert r.status_code == 422 and r.json()["error"]["type"] == "invalid_request"
 
 
 async def test_api_budget_exceeded(index, models_yaml, tmp_path):
@@ -133,7 +133,35 @@ async def test_api_falls_back_when_primary_is_down(index, models_yaml, tmp_path)
 async def test_api_all_down_is_clean_error(index, models_yaml, tmp_path):
     rt = runtime(index, models_yaml, tmp_path, FakeLLM(fail_models={"down-rl", "big", "small"}))
     r = await call_api(rt, {"scenario": SCENARIO})
-    assert r.status_code in (429, 503) and "error" in r.json()
+    assert r.status_code == 502 and r.json()["error"]["type"] == "upstream_error"
+
+
+async def test_api_without_any_key_is_503_naming_the_key(index, tmp_path, monkeypatch):
+    monkeypatch.delenv("PLANNER_TEST_KEY", raising=False)
+    p = tmp_path / "keyed.yaml"
+    p.write_text("""
+models:
+  - {id: keyed, api: openai, base_url: http://x/v1, api_key_env: PLANNER_TEST_KEY, model: m,
+     price_per_million_tokens: {input: 1, output: 1}, limits: {requests_per_minute: 60, tokens_per_minute: 100000}}
+""")
+    rt = runtime(index, p, tmp_path, FakeLLM())
+    r = await call_api(rt, {"scenario": SCENARIO})
+    assert r.status_code == 503 and r.json()["error"]["type"] == "service_unavailable"
+    assert "PLANNER_TEST_KEY" in r.json()["error"]["message"]
+
+
+async def test_health_and_models_endpoints(index, models_yaml, tmp_path):
+    from app.api import create_app
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM())
+    app = create_app(rt)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+            h = await c.get("/health")
+            assert h.status_code == 200 and h.json()["status"] == "ok"
+            assert (await c.get("/healthz")).status_code == 200
+            m = (await c.get("/v1/models")).json()
+            assert {x["id"] for x in m["models"]} == {"big", "small", "down-rl"}
+            assert set(m["steps"]) == {"understand", "draft", "verify"}
 
 
 async def test_api_30_parallel_totals_exact(index, models_yaml, tmp_path):

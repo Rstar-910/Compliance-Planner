@@ -22,7 +22,8 @@ curl -s localhost:8000/v1/plan -H 'content-type: application/json' -d '{
 ```
 
 Other endpoints:
-- `GET /healthz` lists the available models and the model chain for each step.
+- `GET /health` is the liveness check; it lists the available models and the model chain for each step.
+- `GET /v1/models` lists every configured model (prices, limits, whether its key is set) and the chain per step.
 - `GET /v1/usage` shows the total spend and token counts.
 
 **Demo UI:** open <http://localhost:8000/> after `docker compose up`. It's a single static page with no build step, and it has three tabs:
@@ -176,15 +177,15 @@ It is data, not prompt text, so adding an amending document is a data change onl
 - **Under parallel load:** totals stay exact because all accounting goes through that one lock.
 - **Errors:** every error has the body `{"error": {"type", "message"}}`.
 
-  | HTTP | Error type |
-  |---|---|
-  | 400 | `invalid_request` |
-  | 402 | `budget_exceeded` |
-  | 429 | `rate_limited` |
-  | 502 | `upstream_invalid_output` |
-  | 503 | `upstream_unavailable` |
-  | 504 | `timeout` |
-  | 500 | `internal_error` |
+  | HTTP | Error type | When |
+  |---|---|---|
+  | 422 | `invalid_request` | bad or missing input (scenario 10-5,000 characters; `max_cost_usd` > 0) |
+  | 402 | `budget_exceeded` | a call would cross the per-request cap or the total budget (checked before calling) |
+  | 429 | `rate_limited` | every usable model is rate-limited and waiting would exceed the timeout |
+  | 502 | `upstream_error` | all providers failed, or output could not be parsed after one repair |
+  | 503 | `service_unavailable` | no usable model (e.g. no API key set) or index not loaded |
+  | 504 | `upstream_timeout` | all models timed out after retries and fallback, or the request timed out |
+  | 500 | `internal_error` | unexpected bug |
 
 ## Python client
 

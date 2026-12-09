@@ -1,7 +1,7 @@
 """Sync and async clients with retries.
 
 Retried (exponential backoff with jitter, honouring Retry-After): 429, 502, 503, connection errors.
-Not retried: 400 (fix the request), 402 (budget), 504 (the work already took the full server timeout;
+Not retried: 400/422 (fix the request), 402 (budget), 504 (the work already took the full server timeout;
 retrying would double the cost - the caller decides), 500 (likely a bug).
 """
 from __future__ import annotations
@@ -112,7 +112,7 @@ class PlannerClient(_Base):
         raise last  # pragma: no cover
 
     def health(self) -> dict:
-        return self._http.get("/healthz").json()
+        return self._http.get("/health").json()
 
     def close(self) -> None:
         self._http.close()
@@ -158,7 +158,7 @@ class AsyncPlannerClient(_Base):
         raise last  # pragma: no cover
 
     async def health(self) -> dict:
-        return (await self._http.get("/healthz")).json()
+        return (await self._http.get("/health")).json()
 
     async def aclose(self) -> None:
         await self._http.aclose()

@@ -11,7 +11,7 @@ class PlannerError(Exception):
 
 
 class InvalidRequestError(PlannerError):
-    """400 - the request was rejected (e.g. scenario too short). Not retried."""
+    """422 (or 400) invalid_request - the request was rejected (e.g. scenario too short). Not retried."""
 
 
 class BudgetExceededError(PlannerError):
@@ -28,11 +28,11 @@ class RateLimitedError(PlannerError):
 
 
 class TimeoutError(PlannerError):  # noqa: A001 - deliberate, namespaced in this package
-    """504 from the server, or the client's own timeout expired."""
+    """504 upstream_timeout from the server, or the client's own timeout expired."""
 
 
 class ServerError(PlannerError):
-    """5xx - server or model providers unavailable."""
+    """5xx - 502 upstream_error, 503 service_unavailable, 500 internal_error."""
 
 
 class ConnectionError(PlannerError):  # noqa: A001
