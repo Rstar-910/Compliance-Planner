@@ -1,30 +1,45 @@
-generated_by: optimize
+generated_at: '2026-12-09T06:14:11Z'
 min_quality: 0.8
-met_bar: false
-judge: groq-gpt-oss-120b
-search_spend_usd: 0.050323
-reference_cost_per_answer: 0.001629
-selected_cost_per_answer: 0.001629
-selected_quality: 0.5372
 steps:
-  analyze:
-    model: groq-gpt-oss-120b
-    fallbacks:
-    - groq-qwen-27b
-    - gemini-flash-lite
-    - groq-gpt-oss-20b
-    - gemini-flash
+  understand: nv-nemotron-ultra
+  draft: nv-nemotron-ultra
+  verify: nv-nemotron-ultra
+fallbacks:
+  understand:
+  - nv-step-5
+  - nv-nemotron-super
+  - gemini-flash-lite
+  - nv-nemotron-lightning
+  - nv-nemotron-bolt
+  - gemini-flash
   draft:
-    model: groq-gpt-oss-120b
-    fallbacks:
-    - groq-qwen-27b
-    - gemini-flash-lite
-    - groq-gpt-oss-20b
-    - gemini-flash
+  - nv-step-5
+  - nv-nemotron-super
+  - gemini-flash-lite
+  - nv-nemotron-lightning
+  - nv-nemotron-bolt
+  - gemini-flash
   verify:
-    model: groq-gpt-oss-120b
-    fallbacks:
-    - groq-qwen-27b
-    - gemini-flash-lite
-    - groq-gpt-oss-20b
-    - gemini-flash
+  - nv-step-5
+  - nv-nemotron-super
+  - gemini-flash-lite
+  - nv-nemotron-lightning
+  - nv-nemotron-bolt
+  - gemini-flash
+metrics:
+  quality: 0.773658
+  accuracy: 0.748967
+  hallucination_rate: 0.079208
+  cost_per_answer_usd: 0.010325
+  p50_ms: 48028.1
+  p95_ms: 85477.0
+  scenarios_run: 25
+search:
+  met_bar: false
+  judge:
+    primary: nv-step-5
+  search_spend_usd: 0.03042
+  reference_cost_per_answer: 0.010325
+  interrupted: null
+  note: 'Latest real run: reference only (Nemotron-ultra on every step) scored below
+    the 0.8 bar; re-run optimize.'

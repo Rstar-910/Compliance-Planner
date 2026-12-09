@@ -171,7 +171,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             if e.kind in ("rate_limited", "quota_exhausted"):
                 return error(429, "rate_limited", "all configured models are rate-limited; retry later",
                              headers={"Retry-After": "10"})
-            if e.kind == "timeout":
+            if e.kind == "upstream_timeout":
                 return error(504, "upstream_timeout", "model providers timed out after retries and fallback")
             if e.kind == "no_model":
                 return error(503, "service_unavailable", f"no usable model: {str(e)[:400]}")

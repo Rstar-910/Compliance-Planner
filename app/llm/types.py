@@ -110,10 +110,10 @@ class AllModelsFailed(Exception):
         elif kinds and kinds <= {"unavailable"}:
             self.kind = "no_model"   # no usable model at all (e.g. every API key missing)
         elif kinds and kinds <= {"rate_limited", "unavailable", "circuit_open"}:
-            self.kind = "rate_limited" if "rate_limited" in kinds else "upstream_unavailable"
+            self.kind = "rate_limited" if "rate_limited" in kinds else "upstream_error"
         elif kinds and kinds <= {"timeout", "unavailable", "circuit_open"}:
-            self.kind = "timeout" if "timeout" in kinds else "upstream_unavailable"
+            self.kind = "upstream_timeout" if "timeout" in kinds else "upstream_error"
         else:
-            self.kind = "upstream_unavailable"
+            self.kind = "upstream_error"
         detail = "; ".join(f"{m}: {type(e).__name__}: {e}" for m, e in errors[-6:])
         super().__init__(f"all models failed for step '{step}' ({detail})")

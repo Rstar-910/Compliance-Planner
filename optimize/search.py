@@ -144,7 +144,9 @@ class ModelSearch:
         self.quota = quota or (lambda m: float("inf"))   # tokens left under a model's daily cap
         self.stop_exceptions = stop_exceptions
         if not self.models:
-            raise ValueError("no configured model has its API key set - nothing to search")
+            why = (f"every model failed its health probe: {', '.join(self.unhealthy)}" if self.unhealthy
+                   else "no configured model has its API key set")
+            raise ValueError(f"nothing to search: {why}")
         self.steps = steps
         self.optional = optional_steps
         self.evaluate = evaluate
