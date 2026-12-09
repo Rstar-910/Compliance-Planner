@@ -1,5 +1,5 @@
 services:
-  api:
+  planner:
     build: .
     image: compliance-planner:latest
     ports:
@@ -26,7 +26,7 @@ services:
     ports:
       - "9000:9000"
 
-  api-chaos:
+  planner-chaos:
     profiles: ["chaos"]
     image: compliance-planner:latest
     depends_on: [fake-llm]

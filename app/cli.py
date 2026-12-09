@@ -67,7 +67,7 @@ def serve_main():
 # ---------------------------------------------------------------- evaluate
 def evaluate_main():
     _setup_logging()
-    ap = argparse.ArgumentParser(description="Run the planner on the eval set and score it.")
+    ap = argparse.ArgumentParser(prog="python -m eval.run", description="Run the planner on the eval set and score it.")
     ap.add_argument("--eval", default="eval/scenarios.jsonl")
     ap.add_argument("--out", default="reports/eval.csv")
     ap.add_argument("--limit", type=int, default=0, help="only the first N scenarios")
@@ -151,7 +151,7 @@ async def probe_models(rt, models) -> dict[str, str]:
 # ---------------------------------------------------------------- optimize
 def optimize_main():
     _setup_logging()
-    ap = argparse.ArgumentParser(description="Search the cheapest model per step that meets a quality bar.")
+    ap = argparse.ArgumentParser(prog="python -m optimize", description="Search the cheapest model per step that meets a quality bar.")
     ap.add_argument("--eval", default="eval/scenarios.jsonl")
     ap.add_argument("--min-quality", type=float, default=0.8)
     ap.add_argument("--budget-usd", type=float, default=5.0, help="hard cap on money the search may spend")

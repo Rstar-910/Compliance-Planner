@@ -63,7 +63,7 @@ How models are handled:
 ## Choosing models: `optimize`
 
 ```bash
-docker compose run --rm api optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5
+docker compose run --rm planner python -m optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5
 # -> config/selected.yaml   (chosen model + fallbacks per step)
 # -> reports/optimize.csv   (every combination tried: quality, hallucination rate, cost/answer, p50/p95 latency)
 ```
@@ -94,7 +94,7 @@ Re-running with a different `models.yaml` adapts with no code change.
 ## Evaluation: `evaluate`
 
 ```bash
-docker compose run --rm api evaluate --eval eval/scenarios.jsonl --budget-usd 3
+docker compose run --rm planner python -m eval.run --eval eval/scenarios.jsonl --budget-usd 3
 # -> reports/eval.csv (per scenario) and reports/eval.summary.json
 ```
 
