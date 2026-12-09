@@ -28,7 +28,7 @@ Other endpoints:
 **Demo UI:** open <http://localhost:8000/> after `docker compose up`. It's a single static page with no build step, and it has three tabs:
 - **Ask:** run a scenario live, or show a saved example instantly. Every citation links to the exact page of the source PDF.
 - **How it works:** the pipeline at a glance.
-- **Results:** the latest eval summary, the optimize table and the document registry.
+- **Results:** the latest eval summary, the optimize table and the supersession map.
 
 ## Configuring models and keys
 
@@ -151,9 +151,13 @@ scenario ─► understand (LLM: actors, issues, 4-6 search queries)
 - Chunks never cross pages, so every citation has an exact page, and they start at clause numbers.
 - Retrieval uses a local ONNX embedding model (fastembed, bge-small), so it needs no embedding API key.
 
-**Document registry:** [documents/registry.yaml](documents/registry.yaml), hand-curated, records each document's date and status, and what it amends or replaces. Two examples:
-- The 2026 NSE circular replaces the 2025 one.
-- The RA Regulations as of Oct 2026 replace the Nov 2025 version.
+**Supersession map:** [data/supersession.yaml](data/supersession.yaml), hand-checked against the documents. It records:
+- each document's issuer, type, date and status (`current`, `amended_in_part`, `superseded` or `uncertain`);
+- which document replaces which (doc 11 replaces doc 10; doc 14 replaces doc 13);
+- which sections were amended and by what (e.g. corrigendum 08 revises paras 2.1, 2.4.1 and 6.2.x of doc 05; doc 12 overrides doc 03 on static IPs);
+- the authority order used when sources disagree: SEBI regulations > SEBI circulars > NSE circulars > NSE FAQ, then the latest document in force.
+
+It is data, not prompt text, so adding an amending document is a data change only. Superseded documents rank lower in retrieval (and pull in their replacement); `uncertain` ones (doc 16, a tracked-changes draft) rank somewhat lower.
 
 ## Reliability and cost controls
 

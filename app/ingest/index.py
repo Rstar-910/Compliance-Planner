@@ -41,12 +41,18 @@ def _file_hash(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()[:16]
 
 
-def load_registry(docs_dir: Path) -> dict[str, dict]:
-    path = docs_dir / "registry.yaml"
-    if not path.exists():
-        return {}
-    data = yaml.safe_load(path.read_text())
-    return {d["file"]: d for d in data.get("documents", [])}
+def load_supersession(path: Path | None = None) -> dict:
+    """data/supersession.yaml -> {"documents": {file: meta}, "amendments": [...], "authority_order": [...]}.
+    Each document's meta gains "file" and "amended_by" (derived from the amendments list)."""
+    from app.config import supersession_path
+    path = path or supersession_path()
+    data = yaml.safe_load(path.read_text()) if path.exists() else {}
+    docs = {f: {**(m or {}), "file": f, "amended_by": []} for f, m in (data.get("documents") or {}).items()}
+    for a in data.get("amendments") or []:
+        if a.get("target") in docs and a.get("by") not in docs[a["target"]]["amended_by"]:
+            docs[a["target"]]["amended_by"].append(a.get("by"))
+    return {"documents": docs, "amendments": data.get("amendments") or [],
+            "authority_order": data.get("authority_order") or []}
 
 
 def build_index(docs_dir: Path, out_dir: Path) -> dict:
@@ -60,7 +66,7 @@ def build_index(docs_dir: Path, out_dir: Path) -> dict:
         chunks += chunk_pages(pages, doc_no)
         pages_out += [{"doc": p.doc, "page": p.page, "text": p.text} for p in pages]
         log.info("%s: %d pages", f.name, len(pages))
-    registry = load_registry(docs_dir)
+    registry = load_supersession()["documents"]
     texts = [_embed_text(c, registry) for c in chunks]
     emb = np.array(list(_embedder().embed(texts, batch_size=64)), dtype=np.float32)
     emb /= np.linalg.norm(emb, axis=1, keepdims=True) + 1e-9
@@ -85,13 +91,16 @@ def _embed_text(c: Chunk, registry: dict) -> str:
 class Index:
     """In-memory hybrid index. Loaded once per process."""
 
-    def __init__(self, index_dir: Path, docs_dir: Path, load_embedder: bool = True):
+    def __init__(self, index_dir: Path, docs_dir: Path, load_embedder: bool = True,
+                 supersession_path: Path | None = None):
         self.chunks = [Chunk(**json.loads(l)) for l in open(index_dir / "chunks.jsonl")]
         self.by_id = {c.id: c for c in self.chunks}
         self.pages = {(r["doc"], r["page"]): r["text"]
                       for r in map(json.loads, open(index_dir / "pages.jsonl"))}
         self.emb = np.load(index_dir / "emb.npy")
-        self.registry = load_registry(docs_dir)
+        self.supersession = load_supersession(supersession_path)
+        self.registry = self.supersession["documents"]
+        self.authority_order = self.supersession["authority_order"]
         self.bm25 = BM25Okapi([tokenize(_embed_text(c, self.registry)) for c in self.chunks])
         self._embedder = _embedder() if load_embedder else None
 
@@ -109,7 +118,7 @@ class Index:
         return self.emb @ qvec
 
     def doc_meta(self, doc: str) -> dict:
-        return self.registry.get(doc, {"file": doc, "status": "in_force"})
+        return self.registry.get(doc, {"file": doc, "status": "current", "amended_by": []})
 
 
 def is_stale(index_dir: Path, docs_dir: Path) -> bool:

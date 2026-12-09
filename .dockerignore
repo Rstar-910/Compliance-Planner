@@ -1,6 +1,7 @@
 .venv
 .env
 data
+!data/supersession.yaml
 reports
 **/__pycache__
 .pytest_cache

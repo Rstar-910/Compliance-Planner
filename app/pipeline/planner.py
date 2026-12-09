@@ -102,7 +102,7 @@ class Planner:
 
         # 2. retrieve (CPU-bound embedding -> worker thread, keeps the event loop responsive)
         retrieved = await asyncio.to_thread(self.retriever.search, [scenario] + queries)
-        excerpts, labels = prompts.format_excerpts(retrieved)
+        excerpts, labels = prompts.format_excerpts(retrieved, self.index.authority_order)
 
         # 3. draft
         draft = await self._json_step("draft", sel["draft"].chain, prompts.DRAFT_SYSTEM,

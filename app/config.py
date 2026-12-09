@@ -145,6 +145,10 @@ def as_of_date() -> date:
     return date.fromisoformat(v) if v else date.today()
 
 
+def supersession_path() -> Path:
+    return _path("SUPERSESSION_PATH", "data/supersession.yaml")
+
+
 def load_yaml(path: Path) -> dict:
     with open(path) as f:
         return _expand_env(yaml.safe_load(f) or {})

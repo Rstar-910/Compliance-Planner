@@ -30,17 +30,21 @@ class Retrieved:
     date: str
     issuer: str
     replaced_by: str | None = None
+    doc_type: str = ""
+    amended_by: tuple = ()
 
 
 class Retriever:
     def __init__(self, index: Index, top_per_query: int = 30, max_chunks: int = 14,
                  per_page: int = 2, superseded_weight: float = 0.5, neighbors: int = 0,
+                 uncertain_weight: float = 0.8,
                  per_query_k: int = 2):
         self.index = index
         self.top_per_query = top_per_query
         self.max_chunks = max_chunks
         self.per_page = per_page
         self.superseded_weight = superseded_weight
+        self.uncertain_weight = uncertain_weight
         self.neighbors = neighbors  # extra adjacent chunks to add around the best hits
         self.per_query_k = per_query_k
 
@@ -61,8 +65,8 @@ class Retriever:
         return fused, per_query
 
     def _weight(self, doc: str) -> float:
-        status = self.index.doc_meta(doc).get("status", "in_force")
-        return self.superseded_weight if status == "superseded" else 1.0
+        status = self.index.doc_meta(doc).get("status", "current")
+        return {"superseded": self.superseded_weight, "uncertain": self.uncertain_weight}.get(status, 1.0)
 
     def search(self, queries: list[str], max_chunks: int | None = None) -> list[Retrieved]:
         queries = [q for q in queries if q and q.strip()][:8] or ["algorithmic trading"]
@@ -112,7 +116,7 @@ class Retriever:
         # Pull in the in-force counterpart of any superseded chunk.
         for i in picked:
             c = self.index.chunks[i]
-            replaced_by = self.index.doc_meta(c.doc).get("superseded_by")
+            replaced_by = self.index.doc_meta(c.doc).get("replaced_by")
             if not replaced_by:
                 continue
             cand = [j for j, x in enumerate(self.index.chunks) if x.doc == replaced_by]
@@ -127,6 +131,7 @@ class Retriever:
         for i in picked + extra:
             c = self.index.chunks[i]
             meta = self.index.doc_meta(c.doc)
-            out.append(Retrieved(c, float(fused[i]), meta.get("status", "in_force"), str(meta.get("date", "")),
-                                 meta.get("issuer", ""), meta.get("superseded_by")))
+            out.append(Retrieved(c, float(fused[i]), meta.get("status", "current"), str(meta.get("date", "")),
+                                 meta.get("issuer", ""), meta.get("replaced_by"), meta.get("doc_type", ""),
+                                 tuple(meta.get("amended_by") or ())))
         return out

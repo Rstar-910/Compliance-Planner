@@ -1,0 +1,185 @@
+# Supersession map: which document (or part of one) is current. Hand-checked by reading the 16 documents.
+# Kept as data, not in prompts, so a new or amending document is a data change only.
+#
+# status (per document):
+#   current          - in force; cite it.
+#   amended_in_part  - in force, but parts were revised by a later document (see `amendments`).
+#   superseded       - fully replaced (see replaced_by); cite only to explain what changed.
+#   uncertain        - status unclear (e.g. a tracked-changes draft); ranked lower, cite with care.
+# doc_type feeds authority_order: when two sources disagree, the higher type wins; within the same
+# type, the latest document in force wins.
+
+authority_order: [sebi_regulation, sebi_circular, nse_circular, nse_faq]
+
+documents:
+  01_SEBI_2025-02-04_Retail-Algo-Framework.pdf:
+    issuer: SEBI
+    doc_type: sebi_circular
+    date: '2025-02-04'
+    title: SEBI circular - Safer participation of retail investors in Algorithmic trading
+    ref: SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/0000013
+    status: amended_in_part
+    note: Core framework (broker principal/algo provider agent, empanelment, white/black box, RA registration for
+      black box). Implementation date (Aug 1, 2025) was extended; framework applies to all brokers from April 1, 2026
+      per doc 02.
+  02_SEBI_2025-09-30_Glide-Path.pdf:
+    issuer: SEBI
+    doc_type: sebi_circular
+    date: '2025-09-30'
+    title: SEBI circular - Extension of timeline / glide path for retail algo framework
+    ref: SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/132
+    status: current
+    note: Milestones Oct 31 2025 / Nov 30 2025 / Jan 3 2026; non-adherent brokers barred from onboarding new API algo
+      clients from Jan 5 2026; framework applicable to all brokers from April 1 2026.
+  03_NSE_2025-05-05_Implementation-Standards.pdf:
+    issuer: NSE
+    doc_type: nse_circular
+    date: '2025-05-05'
+    title: NSE circular - Implementation Standards for safer participation of retail investors in algo trading
+    ref: NSE/INVG/67858
+    status: amended_in_part
+    note: Static IP, API keys, 10 OPS threshold, hosting on broker servers. Consolidated into doc 11 section 8.3.2;
+      doc 11/FAQ clarify static IP is required only for tech-savvy retail investors.
+  04_NSE_2025-07-22_Retail-Algo-Covering-Circular.pdf:
+    issuer: NSE
+    doc_type: nse_circular
+    date: '2025-07-22'
+    title: NSE covering circular - Detailed Operational Modalities (retail algo)
+    ref: NSE/INVG/69255
+    status: amended_in_part
+    note: Implementation date 1 Aug 2025 superseded by SEBI glide path (doc 02).
+  05_NSE_2025-07-22_Annexure-I_Operational-Modalities.pdf:
+    issuer: NSE
+    doc_type: nse_circular
+    date: '2025-07-22'
+    title: NSE Annexure I - Detailed operational modalities for empanelment of Algo Providers and registration of
+      Retail Algo
+    ref: NSE/INVG/69255 Annexure I
+    status: amended_in_part
+    note: NNF/algo tagging, 5-level categories, registration, re-registration, broker roles, RMS checks, confidentiality,
+      hosting (para 14). Paras 2.1, 2.4.1, 6.2.x revised by corrigendum (doc 08); consolidated into doc 11 sections
+      8.4-8.9 and 15.
+  06_NSE_2025-07-22_Annexure-2_Empanelment-Criteria.docx:
+    issuer: NSE
+    doc_type: nse_circular
+    date: '2025-07-22'
+    title: NSE Annexure 2 - Criteria for Empanelment of Algo Provider
+    ref: NSE/INVG/69255 Annexure 2
+    status: amended_in_part
+    note: Point 6 (ISO 27001 - provisional empanelment, 3 months) and point 13 (self-declaration, half-yearly VAPT)
+      revised by doc 08; doc 11 section 15.1.1.4 adds minimum net worth Rs 1 crore.
+  07_NSE_2025-07-22_Annexure-9_Client-Terms.docx:
+    issuer: NSE
+    doc_type: nse_circular
+    date: '2025-07-22'
+    title: NSE Annexure 9 - Terms and Conditions for API/Algo Provider facility used by the client
+    ref: NSE/INVG/69255 Annexure 9
+    status: current
+    note: 'Client terms: own trades only, authorised users, no recourse to grievance mechanism for algo failures.
+      Doc 11 refers to the T&C as Annexure 11.'
+  08_NSE_2025-09-19_Corrigendum.pdf:
+    issuer: NSE
+    doc_type: nse_circular
+    date: '2025-09-19'
+    title: NSE corrigendum to Detailed Operational Modalities
+    ref: NSE/INVG/70309
+    status: current
+  09_NSE_2025-11-03_Retail-Algo-FAQ.pdf:
+    issuer: NSE
+    doc_type: nse_faq
+    date: '2025-11-03'
+    title: NSE FAQs - Safer participation of retail investors in algo trading
+    status: current
+    note: FAQ; circulars prevail on any inconsistency (its own disclaimer). Cites clause numbers of NSE/MSD/67753
+      (doc 10), which doc 11 replaced.
+  10_NSE_2025-04-29_Trading-Software-Circular.pdf:
+    issuer: NSE
+    doc_type: nse_circular
+    date: '2025-04-29'
+    title: NSE consolidated circular for Non-NEAT Frontend (NNF) facility (2025)
+    ref: NSE/MSD/67753
+    status: superseded
+    replaced_by: 11_NSE_2026-04-30_Trading-Software-Circular.pdf
+  11_NSE_2026-04-30_Trading-Software-Circular.pdf:
+    issuer: NSE
+    doc_type: nse_circular
+    date: '2026-04-30'
+    title: NSE consolidated circular for Non-NEAT Frontend (NNF) facility (2026)
+    ref: NSE/INVG/73992
+    status: current
+    note: Replaces NSE/MSD/67753. Section 8 now consolidates the retail algo framework; section 15 algo provider empanelment
+      (adds Rs 1 crore net worth).
+  12_NSE_2026-11-20_Static-IP-Undertaking.pdf:
+    issuer: NSE
+    doc_type: nse_circular
+    date: '2026-11-20'
+    title: NSE circular - Static IP only for tech-savvy retail investors; client undertaking
+    ref: NSE/INSP/77559
+    status: current
+    note: Static IP only for tech-savvy retail investors; undertaking from such clients; penalties Rs 5,000/client
+      up to Rs 1 lakh.
+  13_SEBI_RA-Regulations_as-of-2025-11-25.pdf:
+    issuer: SEBI
+    doc_type: sebi_regulation
+    date: '2025-11-25'
+    title: SEBI (Research Analysts) Regulations, 2014 - as amended up to Nov 25, 2025
+    status: superseded
+    replaced_by: 14_SEBI_RA-Regulations_as-of-2026-10-10.pdf
+  14_SEBI_RA-Regulations_as-of-2026-10-10.pdf:
+    issuer: SEBI
+    doc_type: sebi_regulation
+    date: '2026-10-10'
+    title: SEBI (Research Analysts) Regulations, 2014 - as amended up to Oct 10, 2026
+    status: current
+    effective: '2026-11-09'
+    note: '2026 amendment (w.e.f. 09-11-2026): definition of institutional investor; call recordings not mandatory
+      for institutional investor clients (reg 25).'
+  15_SEBI_2026-02-06_RA-Master-Circular.pdf:
+    issuer: SEBI
+    doc_type: sebi_circular
+    date: '2026-02-06'
+    title: SEBI Master Circular for Research Analysts (Feb 2026)
+    status: current
+    note: 'Issued before the Oct 2026 RA Regulations amendment: where they differ, the later regulations (doc 14)
+      prevail.'
+  16_SEBI_2026-06_Trading-Software-and-2FA.pdf:
+    issuer: SEBI
+    doc_type: sebi_circular
+    date: '2026-06-01'
+    title: SEBI Master Circular (stock exchanges) Chapter 2 - Trading software and technology (June 2026)
+    status: uncertain
+    note: 'Tracked-changes (redline) document: struck-out and inserted text are mixed, clause numbers jumbled. Status
+      unclear, so it is ranked lower and cited with care. Broad algo guidelines (limit orders only, OPS limit per
+      CTCL ID, 6-monthly system audit), IBT/STWT, 2FA.'
+
+amendments:
+  - target: 01_SEBI_2025-02-04_Retail-Algo-Framework.pdf
+    by: 02_SEBI_2025-09-30_Glide-Path.pdf
+    topic: start_date
+    note: "Start moved from 1 Aug 2025: glide path with milestones; framework applies to all brokers from 1 April 2026."
+  - target: 04_NSE_2025-07-22_Retail-Algo-Covering-Circular.pdf
+    by: 02_SEBI_2025-09-30_Glide-Path.pdf
+    topic: start_date
+  - target: 05_NSE_2025-07-22_Annexure-I_Operational-Modalities.pdf
+    by: 08_NSE_2025-09-19_Corrigendum.pdf
+    sections: ["2.1", "2.4.1", "6.2.1", "6.2.2", "6.2.3", "Annexure 4"]
+    note: "Annexure 1 undertaking paras 8, 9, 13, 41; Annexure 3 point 3; Annexure 4 declaration para deleted."
+  - target: 06_NSE_2025-07-22_Annexure-2_Empanelment-Criteria.docx
+    by: 08_NSE_2025-09-19_Corrigendum.pdf
+    sections: ["6", "13"]
+    note: "Point 6: ISO 27001 -> provisional empanelment, certify within 3 months. Point 13: cyber self-declaration, half-yearly VAPT."
+  - target: 06_NSE_2025-07-22_Annexure-2_Empanelment-Criteria.docx
+    by: 11_NSE_2026-04-30_Trading-Software-Circular.pdf
+    topic: empanelment_criteria
+    note: "Doc 11 section 15.1.1.4 adds a minimum net worth of Rs 1 crore."
+  - target: 03_NSE_2025-05-05_Implementation-Standards.pdf
+    by: 09_NSE_2025-11-03_Retail-Algo-FAQ.pdf
+    topic: static_ip
+    note: "Static IP only for tech-savvy clients; clients on a vendor platform hosted with the broker use the broker server's IP."
+  - target: 03_NSE_2025-05-05_Implementation-Standards.pdf
+    by: 12_NSE_2026-11-20_Static-IP-Undertaking.pdf
+    topic: static_ip
+    note: "Newest rule: static IP only for genuine tech-savvy clients who develop their own algos; mandatory undertaking; penalties."
+  - target: 09_NSE_2025-11-03_Retail-Algo-FAQ.pdf
+    by: any_circular
+    note: "FAQ disclaimer: where the FAQ and a circular differ, the circular is final. FAQ clause numbers refer to doc 10 (renumbered in doc 11)."

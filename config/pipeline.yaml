@@ -20,4 +20,5 @@ retrieval:
   top_per_query: 30       # candidates per query per retriever before fusion
   per_page: 3             # at most this many chunks from one page
   neighbors: 0            # adjacent same-page chunks of top hits (measured: no recall gain, more tokens)
-  superseded_weight: 0.5  # score multiplier for documents marked superseded
+  superseded_weight: 0.5  # score multiplier for documents marked superseded (data/supersession.yaml)
+  uncertain_weight: 0.8   # score multiplier for documents marked uncertain (e.g. doc 16, a redline draft)

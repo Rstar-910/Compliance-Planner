@@ -18,6 +18,7 @@ COPY optimize ./optimize
 RUN uv pip install --system --no-cache -e .
 
 COPY documents ./documents
+COPY data/supersession.yaml ./data/supersession.yaml
 COPY config ./config
 COPY scripts ./scripts
 COPY tests ./tests

@@ -33,9 +33,10 @@ Rules:
    The quote must be copied VERBATIM from that excerpt (8-30 words, no paraphrase, no ellipsis).
    Keep "step", "why", "what" and "alternative" short (one sentence each, under 35 words).
 2. Only state what the cited quote actually says. If no excerpt supports a point, put it in open_questions.
-3. Each excerpt shows its document (see the Documents legend for issuer, date and status). When two excerpts conflict, follow the one in force \
-(status in_force, or the later one) and say in "why" which document you relied on and which it replaces.
-   Never cite a document marked superseded as the current rule.
+3. Each excerpt shows its document (see the Documents legend for issuer, type, date and status). When two excerpts
+   conflict, follow the rule currently in force: the higher type in the Authority order wins, and within the same
+   type the later document in force wins. Say in "why" which document you relied on and which it replaces.
+   Never cite a document marked superseded as the current rule; treat status "uncertain" with care.
 4. Be thorough and specific. Include EVERY requirement in the excerpts that applies to the scenario:
    registrations/empanelment, exchange approvals, thresholds and numbers (e.g. orders per second, fees,
    deadlines), technical controls (API keys, static IP, authentication), hosting, order tagging,
@@ -54,7 +55,7 @@ Return ONLY a JSON object:
  "open_questions": [{"question": "...", "why_unclear": "..."}]}"""
 
 
-def format_excerpts(retrieved) -> tuple[str, dict[str, object]]:
+def format_excerpts(retrieved, authority_order: list[str] | None = None) -> tuple[str, dict[str, object]]:
     """Render retrieved chunks as [C1]..[Cn]; return text and the label->Retrieved map.
     Document details (name, issuer, date, status) are listed once in a legend to save tokens."""
     docs: dict[str, str] = {}
@@ -64,12 +65,20 @@ def format_excerpts(retrieved) -> tuple[str, dict[str, object]]:
         if d not in docs:
             docs[d] = f"D{d.split('_')[0]}"
             status = r.status + (f", replaced by {r.replaced_by}" if r.replaced_by else "")
-            legend.append(f"{docs[d]} = {d} ({r.issuer}, {r.date}, {status})")
+            if r.amended_by:
+                docs_by = [f"D{x.split('_')[0]}" for x in r.amended_by if x[:2].isdigit()]
+                if docs_by:
+                    status += ", amended by " + ", ".join(docs_by)
+                if "any_circular" in r.amended_by:
+                    status += ", circulars prevail over it"
+            kind = f"{r.issuer} {r.doc_type}".strip() if r.doc_type else r.issuer
+            legend.append(f"{docs[d]} = {d} ({kind}, {r.date}, {status})")
     for n, r in enumerate(retrieved, 1):
         label = f"C{n}"
         labels[label] = r
         lines.append(f"[{label} | {docs[r.chunk.doc]} p.{r.chunk.page}] {r.chunk.text}")
-    return "Documents:\n" + "\n".join(legend) + "\n\nExcerpts:\n" + "\n\n".join(lines), labels
+    head = f"Authority order (highest first): {' > '.join(authority_order)}\n\n" if authority_order else ""
+    return head + "Documents:\n" + "\n".join(legend) + "\n\nExcerpts:\n" + "\n\n".join(lines), labels
 
 
 def draft_user(scenario: str, analysis: dict, excerpts: str) -> str:
