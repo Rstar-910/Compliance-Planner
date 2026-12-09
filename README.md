@@ -25,6 +25,11 @@ Other endpoints:
 - `GET /healthz` lists the available models and the model chain for each step.
 - `GET /v1/usage` shows the total spend and token counts.
 
+**Demo UI:** open <http://localhost:8000/> after `docker compose up`. It's a single static page with no build step, and it has three tabs:
+- **Ask:** run a scenario live, or show a saved example instantly. Every citation links to the exact page of the source PDF.
+- **How it works:** the pipeline at a glance.
+- **Results:** the latest eval summary, the optimize table and the document registry.
+
 ## Configuring models and keys
 
 All models are defined in [config/models.yaml](config/models.yaml). Adding or swapping a model is a config change only:
