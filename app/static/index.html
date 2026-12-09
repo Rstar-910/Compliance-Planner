@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compliance Planner</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1d2330; --muted: #5d6677; --line: #e3e6ec;
+    --accent: #2f5bd3; --ok: #1f7a4d; --ok-bg: #e8f5ee; --no: #b3261e; --no-bg: #fdecea;
+    --q: #8a5a00; --q-bg: #fff4dc; --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         color: var(--ink); background: var(--bg); }
+  header { background: var(--card); border-bottom: 1px solid var(--line); }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+  .top { display: flex; align-items: center; justify-content: space-between; height: 60px; }
+  .brand { font-weight: 650; font-size: 17px; }
+  .brand small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+  nav button { border: 0; background: none; padding: 8px 14px; border-radius: 8px; cursor: pointer;
+               color: var(--muted); font: inherit; }
+  nav button.active { background: #eef2fc; color: var(--accent); font-weight: 600; }
+  main.wrap { padding: 24px 20px 60px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 18px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  h3 { font-size: 14px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .04em; }
+  textarea { width: 100%; min-height: 110px; padding: 12px; border: 1px solid var(--line); border-radius: 8px;
+             font: inherit; resize: vertical; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  .row label { color: var(--muted); font-size: 13px; }
+  input[type=number] { width: 90px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  .btn { background: var(--accent); color: #fff; border: 0; padding: 9px 18px; border-radius: 8px;
+         font: inherit; font-weight: 600; cursor: pointer; }
+  .btn:disabled { opacity: .55; cursor: wait; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .chip { border: 1px solid var(--line); background: #fafbfc; border-radius: 999px; padding: 4px 12px;
+          font-size: 13px; cursor: pointer; color: var(--muted); }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 860px) { .grid3 { grid-template-columns: 1fr; } }
+  .item { border: 1px solid var(--line); border-left-width: 4px; border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; }
+  .item.plan { border-left-color: var(--ok); }
+  .item.no { border-left-color: var(--no); }
+  .item.q { border-left-color: var(--q); }
+  .item .t { font-weight: 600; }
+  .item .w { color: var(--muted); font-size: 14px; margin-top: 4px; }
+  .cite { margin-top: 8px; font-size: 13px; background: #f7f8fa; border-radius: 6px; padding: 8px 10px; }
+  .cite a { color: var(--accent); text-decoration: none; font-weight: 600; }
+  .cite q { display: block; color: #3b4352; margin-top: 3px; font-style: italic; }
+  .sec-plan h3 { color: var(--ok); } .sec-no h3 { color: var(--no); } .sec-q h3 { color: var(--q); }
+  .empty { color: var(--muted); font-size: 14px; font-style: italic; }
+  .stats { display: flex; gap: 22px; flex-wrap: wrap; font-size: 14px; }
+  .stats b { display: block; font-size: 18px; }
+  .stats span { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .pill { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eef2fc;
+          color: var(--accent); margin: 2px 4px 2px 0; font-family: var(--mono); }
+  .err { background: var(--no-bg); color: var(--no); border-radius: 8px; padding: 12px 14px; }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid #c9d3f2; border-top-color: var(--accent);
+             border-radius: 50%; animation: s .8s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  .flow { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; }
+  .step { flex: 1 1 170px; border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: #fbfcfe; }
+  .step .n { font-size: 12px; color: var(--muted); }
+  .step .h { font-weight: 650; margin: 2px 0 6px; }
+  .step .tag { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; }
+  .tag.llm { background: #eef2fc; color: var(--accent); } .tag.code { background: var(--ok-bg); color: var(--ok); }
+  .arrow { align-self: center; color: var(--muted); font-size: 20px; }
+  ul.tight { margin: 6px 0 0; padding-left: 18px; } ul.tight li { margin: 3px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+  td a { color: var(--accent); text-decoration: none; } td a:hover { text-decoration: underline; }
+  td.num { font-family: var(--mono); text-align: right; }
+  tr.passed td { background: var(--ok-bg); } tr.ref td { background: #eef2fc; }
+  .muted { color: var(--muted); } .small { font-size: 13px; }
+  .hidden { display: none; }
+  footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px; }
+</style>
+</head>
+<body>
+<header><div class="wrap top">
+  <div class="brand">Compliance Planner <small>SEBI / NSE algo-trading rules</small></div>
+  <nav>
+    <button data-tab="ask" class="active">Ask</button>
+    <button data-tab="how">How it works</button>
+    <button data-tab="results">Results</button>
+  </nav>
+</div></header>
+
+<main class="wrap">
+  <!-- ============================== ASK -->
+  <section id="tab-ask">
+    <div class="card">
+      <h2>Describe a business scenario</h2>
+      <textarea id="scenario" placeholder="e.g. A stockbroker wants to let its retail clients run their own Python strategies through its trading API. What must it do?"></textarea>
+      <div class="chips" id="examples"></div>
+      <div class="row">
+        <button class="btn" id="go">Plan it</button>
+        <button class="chip" id="saved" title="Instantly show a real answer saved from an earlier evaluation run">Show a saved example</button>
+        <label>Max cost per request (USD) <input type="number" id="cap" step="0.01" min="0.001" placeholder="0.10"></label>
+        <span id="status" class="muted small"></span>
+      </div>
+    </div>
+    <div id="result"></div>
+  </section>
+
+  <!-- ============================== HOW -->
+  <section id="tab-how" class="hidden">
+    <div class="card">
+      <h2>What happens when you click "Plan it"</h2>
+      <div class="flow">
+        <div class="step"><div class="n">1</div><div class="h">Analyze</div><span class="tag llm">LLM</span>
+          <div class="small muted" style="margin-top:6px">Finds the actors, the regulatory issues and 4–6 search queries. Does not answer.</div></div>
+        <div class="arrow">→</div>
+        <div class="step"><div class="n">2</div><div class="h">Retrieve</div><span class="tag code">no LLM</span>
+          <div class="small muted" style="margin-top:6px">BM25 + local embeddings over ~1,570 page-exact chunks of the 16 documents. Superseded documents are down-weighted; the rule in force is pulled in.</div></div>
+        <div class="arrow">→</div>
+        <div class="step"><div class="n">3</div><div class="h">Draft</div><span class="tag llm">LLM</span>
+          <div class="small muted" style="margin-top:6px">Writes plan / not allowed / open questions using <b>only</b> the 24 excerpts, each item citing an excerpt and a verbatim quote.</div></div>
+        <div class="arrow">→</div>
+        <div class="step"><div class="n">4</div><div class="h">Verify</div><span class="tag code">code</span> <span class="tag llm">LLM (optional)</span>
+          <div class="small muted" style="margin-top:6px">Every quote must be found on the cited page; document and page come from the index, never the model. Unsupported claims are removed.</div></div>
+      </div>
+    </div>
+    <div class="grid3">
+      <div class="card"><h3>Correct &amp; sourced</h3>
+        <ul class="tight small">
+          <li>Only the 16 provided SEBI/NSE documents are used.</li>
+          <li>Each citation links to the exact PDF page.</li>
+          <li>A hand-curated registry knows which circular replaced which (e.g. NSE 2026 consolidated circular replaces 2025).</li>
+          <li>Points the documents don't settle become <i>open questions</i>, not guesses.</li>
+        </ul></div>
+      <div class="card"><h3>Cheap</h3>
+        <ul class="tight small">
+          <li>Each LLM step is a slot; <code>optimize</code> tests models per step on a 25-scenario eval set.</li>
+          <li>It keeps the cheapest combination that meets a quality bar, under a hard search budget.</li>
+          <li>Swapping models = editing <code>config/models.yaml</code>, no code change.</li>
+        </ul></div>
+      <div class="card"><h3>Keeps working</h3>
+        <ul class="tight small">
+          <li>Per-model rate limits (requests, tokens, daily caps) respected under 25+ parallel requests.</li>
+          <li>Retries with backoff, timeouts, circuit breakers, fallback to another model or provider.</li>
+          <li>Per-request and total cost caps: money is reserved before each call, so spend never exceeds a cap.</li>
+        </ul></div>
+    </div>
+    <div class="card small muted">Engineering exercise, not legal advice.</div>
+  </section>
+
+  <!-- ============================== RESULTS -->
+  <section id="tab-results" class="hidden">
+    <div class="card"><h2>Evaluation summary</h2><div id="evalbox" class="small muted">Loading…</div></div>
+    <div class="card"><h2>Model search (<code>optimize</code>)</h2>
+      <div class="small muted" style="margin-bottom:10px">Every combination tried. Highlighted: reference (blue) and combinations that met the bar (green).</div>
+      <div id="optbox" class="small muted">Loading…</div></div>
+    <div class="card"><h2>Source documents</h2><div id="docbox" class="small muted">Loading…</div></div>
+  </section>
+</main>
+<footer>Compliance Planner · engineering exercise, not legal advice</footer>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+// ---- tabs
+function showTab(tab) {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("active", x.dataset.tab === tab));
+  ["ask", "how", "results"].forEach(t => $("#tab-" + t).classList.toggle("hidden", t !== tab));
+  if (tab === "results") loadResults();
+  history.replaceState(null, "", tab === "ask" ? location.pathname : "#" + tab);
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+if (["#how", "#results"].includes(location.hash)) setTimeout(() => showTab(location.hash.slice(1)), 0);
+
+// ---- examples
+fetch("/ui/examples").then(r => r.json()).then(list => {
+  $("#examples").innerHTML = list.map((e, i) =>
+    `<span class="chip" data-i="${i}" title="${esc(e.scenario)}">${esc(e.id)} · ${esc(e.tags.join(", "))}</span>`).join("");
+  document.querySelectorAll(".chip").forEach(c => c.onclick = () => { $("#scenario").value = list[c.dataset.i].scenario; });
+}).catch(() => {});
+
+// ---- ask
+function cites(list) {
+  return (list || []).map(c => `<div class="cite">
+      <a href="/documents/${encodeURIComponent(c.document)}#page=${c.page}" target="_blank">${esc(c.document)} · p.${c.page}</a>
+      <q>${esc(c.quote)}</q></div>`).join("");
+}
+function render(d, saved) {
+  const plan = d.plan.map(p => `<div class="item plan"><div class="t">${esc(p.step)}</div><div class="w">${esc(p.why)}</div>${cites(p.citations)}</div>`).join("")
+             || `<div class="empty">No steps.</div>`;
+  const no = d.not_allowed.map(p => `<div class="item no"><div class="t">✗ ${esc(p.what)}</div><div class="w"><b>Instead:</b> ${esc(p.alternative)}</div>${cites(p.citations)}</div>`).join("")
+             || `<div class="empty">Nothing in the scenario is forbidden.</div>`;
+  const q = d.open_questions.map(p => `<div class="item q"><div class="t">? ${esc(p.question)}</div><div class="w">${esc(p.why_unclear)}</div></div>`).join("")
+             || `<div class="empty">The documents settle everything asked.</div>`;
+  const u = d.usage || {};
+  const ver = u.verification || {};
+  const models = (u.models || []).map(m => `<span class="pill">${esc(m.step)}: ${esc(m.model)}</span>`).join("");
+  $("#result").innerHTML = `
+    ${saved ? `<div class="card small muted">Saved answer from an earlier evaluation run. Cost, tokens and latency below are from a cached replay, not a live call - click <b>Plan it</b> for a live run.</div>` : ""}
+    <div class="card"><div class="stats">
+      <div><b>$${(u.cost_usd ?? 0).toFixed(4)}</b><span>cost</span></div>
+      <div><b>${((u.latency_ms ?? 0) / 1000).toFixed(1)}s</b><span>latency</span></div>
+      <div><b>${(u.input_tokens ?? 0).toLocaleString()} / ${(u.output_tokens ?? 0).toLocaleString()}</b><span>tokens in / out</span></div>
+      <div><b>${ver.citations ?? "–"}</b><span>citations checked</span></div>
+      <div><b>${(ver.bad_quotes ?? 0) + (ver.llm_unsupported ?? 0)}</b><span>unsupported removed</span></div>
+    </div><div style="margin-top:10px">${models}</div></div>
+    <div class="grid3">
+      <div class="card sec-plan"><h3>Plan (${d.plan.length})</h3>${plan}</div>
+      <div class="card sec-no"><h3>Not allowed (${d.not_allowed.length})</h3>${no}</div>
+      <div class="card sec-q"><h3>Open questions (${d.open_questions.length})</h3>${q}</div>
+    </div>`;
+}
+$("#go").onclick = async () => {
+  const scenario = $("#scenario").value.trim();
+  if (scenario.length < 10) { $("#status").textContent = "Please describe the scenario (10+ characters)."; return; }
+  const body = { scenario };
+  const cap = parseFloat($("#cap").value);
+  if (cap > 0) body.max_cost_usd = cap;
+  $("#go").disabled = true; $("#result").innerHTML = "";
+  $("#status").innerHTML = `<span class="spinner"></span>Analyzing, retrieving, drafting and verifying… (typically 20–90 s)`;
+  const t0 = performance.now();
+  try {
+    const r = await fetch("/v1/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok) {
+      const e = d.error || {};
+      $("#result").innerHTML = `<div class="err"><b>${r.status} ${esc(e.type)}</b> — ${esc(e.message)}</div>`;
+      $("#status").textContent = "";
+    } else { render(d); $("#status").textContent = `Done in ${((performance.now() - t0) / 1000).toFixed(1)}s`; }
+  } catch (e) {
+    $("#result").innerHTML = `<div class="err">Could not reach the service: ${esc(e)}</div>`; $("#status").textContent = "";
+  } finally { $("#go").disabled = false; }
+};
+
+$("#saved").onclick = async () => {
+  const id = (location.search.match(/[?&]saved=([^&]+)/) || [])[1] || "S03";
+  const r = await fetch("/ui/saved?id=" + encodeURIComponent(id));
+  const d = await r.json();
+  if (!r.ok) { $("#status").textContent = (d.error || {}).message || "No saved answers yet."; return; }
+  $("#scenario").value = d.scenario;
+  render(d.answer, true);
+  $("#status").textContent = `Saved answer for ${d.id} (from ${d.source}) - not a live call.`;
+};
+if (/[?&]saved=/.test(location.search)) setTimeout(() => $("#saved").click(), 0);
+
+// ---- results
+let loaded = false;
+async function loadResults() {
+  if (loaded) return; loaded = true;
+  const d = await fetch("/ui/reports").then(r => r.json()).catch(() => null);
+  if (!d) { $("#evalbox").textContent = "Could not load reports."; return; }
+  const e = d.eval;
+  $("#evalbox").innerHTML = e ? `<div class="stats">
+      <div><b>${(e.quality ?? 0).toFixed(3)}</b><span>quality</span></div>
+      <div><b>${(e.accuracy ?? 0).toFixed(3)}</b><span>accuracy</span></div>
+      <div><b>${(e.citation_recall ?? 0).toFixed(3)}</b><span>citation recall</span></div>
+      <div><b>${((e.hallucination_rate ?? 0) * 100).toFixed(1)}%</b><span>hallucination (final)</span></div>
+      <div><b>${((e.raw_hallucination_rate ?? 0) * 100).toFixed(1)}%</b><span>hallucination (raw draft)</span></div>
+      <div><b>$${(e.cost_per_answer ?? 0).toFixed(4)}</b><span>cost / answer</span></div>
+      <div><b>${((e.p50_latency_ms ?? 0) / 1000).toFixed(0)}s / ${((e.p95_latency_ms ?? 0) / 1000).toFixed(0)}s</b><span>p50 / p95</span></div>
+    </div><div class="muted small" style="margin-top:8px">${esc(e.n)} scenarios · from reports/${esc(e.file)}</div>`
+    : "No evaluation run yet (run <code>evaluate</code>).";
+  const rows = d.optimize || [];
+  $("#optbox").innerHTML = rows.length ? `<table><thead><tr>
+      <th>analyze</th><th>draft</th><th>verify</th><th>stage</th><th>status</th>
+      <th class="num">quality</th><th class="num">halluc.</th><th class="num">$/answer</th><th class="num">p50 s</th></tr></thead><tbody>
+      ${rows.map(r => `<tr class="${r.status === "passed" ? "passed" : r.status === "reference" ? "ref" : ""}">
+        <td>${esc(r.model_analyze)}</td><td>${esc(r.model_draft)}</td><td>${esc(r.model_verify)}</td>
+        <td>${esc(r.stage)}</td><td>${esc(r.status)}</td>
+        <td class="num">${(+r.quality).toFixed(3)}</td><td class="num">${(+r.hallucination_rate * 100).toFixed(1)}%</td>
+        <td class="num">${(+r.cost_per_answer).toFixed(5)}</td><td class="num">${(+r.p50_latency_ms / 1000).toFixed(0)}</td></tr>`).join("")}
+      </tbody></table>
+      ${d.selected ? `<div style="margin-top:12px">Selected per step: ${Object.entries(d.selected.steps || {}).map(([k, v]) => `<span class="pill">${esc(k)}: ${esc(v.model)}</span>`).join("")}</div>` : ""}`
+    : "No optimize run yet (run <code>optimize</code>).";
+  $("#docbox").innerHTML = `<table><thead><tr><th>Document</th><th>Issuer</th><th>Date</th><th>Status</th></tr></thead><tbody>
+    ${(d.documents || []).map(x => `<tr><td><a href="/documents/${encodeURIComponent(x.file)}" target="_blank">${esc(x.title || x.file)}</a></td>
+      <td>${esc(x.issuer)}</td><td>${esc(x.date)}</td><td>${esc(x.status)}</td></tr>`).join("")}</tbody></table>`;
+}
+</script>
+</body>
+</html>

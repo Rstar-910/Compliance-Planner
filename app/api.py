@@ -3,6 +3,7 @@
 POST /v1/plan   {"scenario": "...", "max_cost_usd": 0.05}
 GET  /healthz
 GET  /v1/usage  global spend / token totals
+GET  /          minimal demo UI (app/static/index.html); /documents/<file> serves the source PDFs
 
 Errors are always {"error": {"type": "...", "message": "..."}}:
   400 invalid_request | 402 budget_exceeded | 429 rate_limited | 502 upstream_invalid_output
@@ -11,15 +12,22 @@ Errors are always {"error": {"type": "...", "message": "..."}}:
 from __future__ import annotations
 
 import asyncio
+import csv
+import json
 import logging
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
+import yaml
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.config import ROOT
+from app.config import settings as get_settings
 from app.llm.budget import RequestBudget
 from app.llm.types import AllModelsFailed, BudgetExceeded
 from app.pipeline.planner import PipelineError
@@ -28,6 +36,7 @@ from app.runtime import Runtime, build_runtime
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("api")
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 class PlanRequest(BaseModel):
@@ -71,6 +80,60 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     @app.get("/v1/usage")
     async def usage():
         return app.state.rt.ledger.snapshot()
+
+    # ---------------------------------------------------------------- minimal UI (for demos)
+    @app.get("/", include_in_schema=False)
+    async def ui():
+        return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/ui/examples", include_in_schema=False)
+    async def examples():
+        """A few eval scenarios to try in the UI."""
+        path = ROOT / "eval/scenarios.jsonl"
+        if not path.exists():
+            return []
+        rows = [json.loads(l) for l in open(path) if l.strip()]
+        picks = [r for r in rows if r["id"] in ("S01", "S02", "S03", "S07", "S10", "U03")] or rows[:6]
+        return [{"id": r["id"], "tags": r["tags"], "scenario": r["scenario"]} for r in picks]
+
+    @app.get("/ui/saved", include_in_schema=False)
+    async def saved(id: str = "S03"):
+        """A real answer saved by an earlier `evaluate` run, so a demo needn't wait for the models."""
+        for name in ("eval.answers.jsonl", "diag_eval.answers.jsonl"):
+            p = ROOT / "reports" / name
+            if not p.exists():
+                continue
+            rows = [json.loads(l) for l in open(p) if l.strip()]
+            for r in sorted(rows, key=lambda r: r["id"] != id):   # requested id first
+                if r.get("ok") and r.get("answer"):
+                    scen = next((json.loads(l)["scenario"] for l in open(ROOT / "eval/scenarios.jsonl")
+                                 if json.loads(l)["id"] == r["id"]), "")
+                    return {"id": r["id"], "scenario": scen, "source": f"reports/{name}", "answer": r["answer"]}
+        return JSONResponse(status_code=404, content={"error": {"type": "not_found", "message": "no saved answers yet"}})
+
+    @app.get("/ui/reports", include_in_schema=False)
+    async def reports():
+        """Latest optimize table + eval summary, if they exist (read-only)."""
+        out: dict = {"optimize": [], "eval": None, "selected": None, "documents": []}
+        rep = ROOT / "reports/optimize.csv"
+        if rep.exists():
+            with open(rep) as f:
+                out["optimize"] = list(csv.DictReader(f))
+        for name in ("eval.summary.json", "diag_eval.summary.json"):
+            p = ROOT / "reports" / name
+            if p.exists():
+                out["eval"] = {"file": name, **json.loads(p.read_text())}
+                break
+        sel = app.state.rt.settings.selected_path
+        if sel.exists():
+            out["selected"] = yaml.safe_load(sel.read_text())
+        out["documents"] = [{"file": d, **{k: str(v) for k, v in m.items() if k in ("issuer", "date", "title", "status")}}
+                            for d, m in sorted(app.state.rt.index.registry.items())]
+        return out
+
+    docs_dir = get_settings().docs_dir
+    if docs_dir.exists():   # source PDFs, so citations can link to the exact page (#page=N)
+        app.mount("/documents", StaticFiles(directory=docs_dir), name="documents")
 
     @app.post("/v1/plan")
     async def plan(req: PlanRequest):

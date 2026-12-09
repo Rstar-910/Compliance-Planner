@@ -167,3 +167,19 @@ async def test_eval_runner_end_to_end(index, models_yaml, tmp_path):
     assert summary.raw_hallucination_rate > 0   # the invented claim is in the raw draft...
     assert summary.hallucination_rate == 0      # ...and removed by the verifier
     assert summary.cost_per_answer > 0 and summary.p95_latency_ms >= summary.p50_latency_ms
+
+
+async def test_ui_routes(index, models_yaml, tmp_path):
+    from app.api import create_app
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM())
+    app = create_app(rt)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+            page = await c.get("/")
+            assert page.status_code == 200 and "Compliance Planner" in page.text
+            ex = (await c.get("/ui/examples")).json()
+            assert ex and {"id", "scenario", "tags"} <= set(ex[0])
+            rep = (await c.get("/ui/reports")).json()
+            assert len(rep["documents"]) == 16
+            pdf = await c.get("/documents/01_SEBI_2025-02-04_Retail-Algo-Framework.pdf")
+            assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
