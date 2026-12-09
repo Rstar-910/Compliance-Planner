@@ -111,3 +111,26 @@ def test_clean_page_leaves_ordinary_pages_alone():
     p.insert_text((72, 100), "Plain rule text.", fontsize=12)
     p.draw_line((72, 110), (300, 110))                         # a black rule line, not a strike
     assert clean_page(p, CleanState()) is None
+
+
+# ---------------------------------------------------------------- blank pages
+from types import SimpleNamespace  # noqa: E402
+
+from app.pipeline.verify import check_citations  # noqa: E402
+
+
+def test_blank_and_heading_only_pages_make_no_chunks():
+    rule = "1. Brokers shall keep audit logs of every order placed through the API for five years. " * 2
+    pages = [Page("d.pdf", 1, ""), Page("d.pdf", 2, "SECOND SCHEDULE\nFEES\nPage 2 of 9"), Page("d.pdf", 3, rule)]
+    assert [c.page for c in chunk_pages(pages, "d")] == [3]
+
+
+def test_verifier_rejects_citations_to_blank_pages():
+    quote = "Brokers shall keep audit logs"
+    pages = {("d.pdf", 1): "Brokers shall keep audit logs.", ("d.pdf", 2): "Brokers shall keep audit logs. " * 5}
+    labels = {f"C{n}": SimpleNamespace(chunk=SimpleNamespace(doc="d.pdf", page=n, text=pages[("d.pdf", n)]))
+              for n in (1, 2)}
+    items = [{"step": "keep logs", "citations": [{"chunk": "C1", "quote": quote}]}]
+    stats = {"citations": 0, "bad_quotes": 0, "relabelled": 0, "dropped_items": 0}
+    kept = check_citations(items, labels, lambda d, p: pages[(d, p)], stats)
+    assert kept[0]["citations"] == [{"document": "d.pdf", "page": 2, "quote": "Brokers shall keep audit logs"}]

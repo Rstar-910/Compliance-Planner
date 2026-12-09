@@ -24,6 +24,7 @@ _CLAUSE_ID = re.compile(r"^(\d+(\.\d+){1,6})\.?")
 
 MAX_WORDS = 220
 MIN_WORDS = 40
+MIN_PAGE_WORDS = 20     # pages with less content (blank, all struck out, a lone heading) are never cited
 
 
 @dataclass
@@ -64,6 +65,11 @@ def _units(text: str, page_no: int, paragraph_breaks: bool = False) -> list[str]
     return out
 
 
+def content_words(text: str, page_no: int) -> int:
+    """Words on a page after removing page furniture (headers, footers, letterheads)."""
+    return sum(len(u.split()) for u in _units(text, page_no))
+
+
 def _split_long(unit: str) -> list[str]:
     words = unit.split()
     if len(words) <= MAX_WORDS:
@@ -89,6 +95,8 @@ def _split_long(unit: str) -> list[str]:
 def chunk_pages(pages: list[Page], doc_no: str) -> list[Chunk]:
     chunks: list[Chunk] = []
     for page in pages:
+        if content_words(page.text, page.page) < MIN_PAGE_WORDS:
+            continue
         units = [p for u in _units(page.text, page.page, page.extraction == "ocr") for p in _split_long(u)]
         groups: list[list[str]] = []
         for u in units:

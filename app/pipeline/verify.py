@@ -4,6 +4,7 @@ The model cites a chunk label and a quote. We never trust the model for document
 numbers: those come from the chunk. The quote must actually appear on the cited page (fuzzy match
 tolerates PDF whitespace/hyphenation noise). Matching quotes are replaced with the exact source text;
 quotes that cannot be found are dropped, and an item left without any valid citation is removed.
+Citations to blank pages (fewer than MIN_PAGE_WORDS words of content) are never accepted.
 """
 from __future__ import annotations
 
@@ -11,6 +12,8 @@ import re
 import unicodedata
 
 from rapidfuzz import fuzz
+
+from app.ingest.chunk import MIN_PAGE_WORDS, content_words
 
 QUOTE_THRESHOLD = 90.0
 _TRANS = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-",
@@ -62,6 +65,9 @@ def check_citations(items: list[dict], labels: dict, page_text, stats: dict) -> 
     Returns the items that still have at least one valid citation; each citation becomes
     {"document", "page", "quote"} with the quote snapped to the source text.
     """
+    def blank(r) -> bool:   # never cite a blank page (e.g. from an index built before the page rule)
+        return content_words(page_text(r.chunk.doc, r.chunk.page), r.chunk.page) < MIN_PAGE_WORDS
+
     kept = []
     for item in items:
         valid = []
@@ -71,7 +77,7 @@ def check_citations(items: list[dict], labels: dict, page_text, stats: dict) -> 
             found = None
             for lab in parse_label(str(cit.get("chunk", ""))):
                 r = labels.get(lab)
-                if r is None:
+                if r is None or blank(r):
                     continue
                 span = find_quote(quote, r.chunk.text) or find_quote(quote, page_text(r.chunk.doc, r.chunk.page))
                 if span:
@@ -80,6 +86,8 @@ def check_citations(items: list[dict], labels: dict, page_text, stats: dict) -> 
             if found is None:
                 # The model may have cited the wrong label: search every retrieved excerpt.
                 for r in labels.values():
+                    if blank(r):
+                        continue
                     span = find_quote(quote, r.chunk.text)
                     if span:
                         found = (r, span)
