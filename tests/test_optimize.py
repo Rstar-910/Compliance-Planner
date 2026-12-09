@@ -128,3 +128,34 @@ async def test_daily_quota_stop_is_resumable_not_a_failure():
     res = await search.run(SCENARIOS)
     assert res.interrupted == "quota_exhausted"
     assert search.trials[-1].status == "quota_exhausted" and res.selected == {s: "big" for s in STEPS}
+
+
+def test_selected_yaml_round_trips_in_guide_format(tmp_path):
+    import csv
+
+    import yaml
+
+    from app.config import StepSelection, load_selection
+    from optimize.search import Trial, write_report, write_selected
+    sel = {"understand": StepSelection(model="small", fallbacks=["mid", "big"]),
+           "draft": StepSelection(model="big", fallbacks=["mid"]),
+           "verify": StepSelection(model="skip")}
+    chosen = Trial(combo={"understand": "small", "draft": "big", "verify": "skip"}, stage="full", status="passed",
+                   n=20, quality=0.84, accuracy=0.8, hallucination_rate=0.03, cost_per_answer=0.006,
+                   p50_latency_ms=5200, p95_latency_ms=9100)
+    path = tmp_path / "selected.yaml"
+    write_selected(path, sel, 0.8, chosen, {"judge": {"primary": "j"}})
+    data = yaml.safe_load(path.read_text())
+    assert data["steps"] == {"understand": "small", "draft": "big", "verify": "skip"}
+    assert data["fallbacks"] == {"understand": ["mid", "big"], "draft": ["mid"]}
+    assert data["metrics"]["quality"] == 0.84 and data["min_quality"] == 0.8 and "generated_at" in data
+    loaded = load_selection(path, MODELS, STEPS)
+    assert loaded["understand"].chain[:3] == ["small", "mid", "big"] and loaded["verify"].model == "skip"
+
+    rep = tmp_path / "optimize.csv"
+    write_report(rep, [chosen], STEPS, 0.8)
+    rows = list(csv.DictReader(open(rep)))
+    assert list(rows[0])[:12] == ["understand", "draft", "verify", "quality", "accuracy", "hallucination_rate",
+                                  "cost_per_answer_usd", "p50_ms", "p95_ms", "scenarios_run", "search_cost_usd",
+                                  "passed"]
+    assert rows[0]["passed"] == "True"

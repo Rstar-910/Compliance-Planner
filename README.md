@@ -56,7 +56,15 @@ How models are handled:
 - **Prices:** the listed prices drive cost accounting, the caps and the optimizer, so set them to your provider's list prices.
 
 **Which model runs each step** is in `config/selected.yaml`, written by `optimize`:
-- Each step has a primary model plus ordered fallbacks.
+- Each step has a primary model plus ordered fallbacks:
+
+  ```yaml
+  generated_at: 2026-12-10T14:22:00Z
+  min_quality: 0.8
+  steps:     {understand: small-fast, draft: strong, verify: skip}   # "skip" turns the optional LLM check off
+  fallbacks: {understand: [mid-model], draft: [mid-model]}
+  metrics:   {quality: 0.84, hallucination_rate: 0.03, cost_per_answer_usd: 0.0061, p50_ms: 5200, p95_ms: 9100}
+  ```
 - Before `optimize` has run, every step uses all available models, most expensive first.
 - With docker compose, `config/` is mounted, so changes apply on restart without a rebuild.
 
@@ -65,7 +73,8 @@ How models are handled:
 ```bash
 docker compose run --rm planner python -m optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5
 # -> config/selected.yaml   (chosen model + fallbacks per step)
-# -> reports/optimize.csv   (every combination tried: quality, hallucination rate, cost/answer, p50/p95 latency)
+# -> reports/optimize.csv   (every combination tried: understand,draft,verify,quality,accuracy,hallucination_rate,
+#                             cost_per_answer_usd,p50_ms,p95_ms,scenarios_run,search_cost_usd,passed, then extras)
 ```
 
 Flags:

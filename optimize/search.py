@@ -24,6 +24,7 @@ Outputs: config/selected.yaml (model + ordered fallbacks per step) and reports/o
 from __future__ import annotations
 
 import csv
+from datetime import datetime, timezone
 import logging
 import math
 import statistics
@@ -303,25 +304,39 @@ class ModelSearch:
         return out
 
 
-def write_selected(path: Path, selection: dict[str, StepSelection], meta: dict) -> None:
+def write_selected(path: Path, selection: dict[str, StepSelection], min_quality: float,
+                   chosen: Trial | None, extra: dict) -> None:
+    """config/selected.yaml: chosen model per step, fallbacks, and the chosen combination's metrics."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = {"generated_by": "optimize", **meta,
-            "steps": {s: ({"model": v.model} if v.model == SKIP else {"model": v.model, "fallbacks": v.fallbacks})
-                      for s, v in selection.items()}}
+    data = {"generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "min_quality": min_quality,
+            "steps": {s: v.model for s, v in selection.items()},
+            "fallbacks": {s: v.fallbacks for s, v in selection.items() if v.model != SKIP},
+            "metrics": ({"quality": chosen.quality, "accuracy": chosen.accuracy,
+                         "hallucination_rate": chosen.hallucination_rate,
+                         "cost_per_answer_usd": chosen.cost_per_answer, "p50_ms": chosen.p50_latency_ms,
+                         "p95_ms": chosen.p95_latency_ms, "scenarios_run": chosen.n} if chosen else None),
+            "search": extra}
     path.write_text(yaml.safe_dump(data, sort_keys=False))
 
 
-def write_report(path: Path, trials: list[Trial], steps: list[str]) -> None:
+REPORT_COLUMNS = ["quality", "accuracy", "hallucination_rate", "cost_per_answer_usd", "p50_ms", "p95_ms",
+                  "scenarios_run", "search_cost_usd", "passed",
+                  # extra columns, after the guide's:
+                  "stage", "status", "citation_recall", "raw_hallucination_rate",
+                  "predicted_cost_per_answer_usd", "note"]
+
+
+def write_report(path: Path, trials: list[Trial], steps: list[str], min_quality: float) -> None:
+    """reports/optimize.csv: one row per combination tried (screening and full-set runs)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    cols = [f"model_{s}" for s in steps] + ["stage", "status", "n", "quality", "accuracy", "citation_recall",
-                                             "hallucination_rate", "raw_hallucination_rate", "cost_per_answer",
-                                             "predicted_cost_per_answer", "p50_latency_ms", "p95_latency_ms",
-                                             "search_spend_usd", "note"]
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(cols)
+        w.writerow(list(steps) + REPORT_COLUMNS)
         for t in trials:
-            w.writerow([t.combo.get(s, "") for s in steps] + [t.stage, t.status, t.n, t.quality, t.accuracy,
-                       t.citation_recall, t.hallucination_rate, t.raw_hallucination_rate, t.cost_per_answer,
-                       t.predicted_cost_per_answer, t.p50_latency_ms, t.p95_latency_ms, t.search_spend_usd,
-                       t.note])
+            passed = t.n > 0 and t.quality >= min_quality and t.status in ("reference", "passed", "promoted")
+            w.writerow([t.combo.get(s, "") for s in steps] + [
+                t.quality, t.accuracy, t.hallucination_rate, t.cost_per_answer, t.p50_latency_ms,
+                t.p95_latency_ms, t.n, t.search_spend_usd, passed,
+                t.stage, t.status, t.citation_recall, t.raw_hallucination_rate, t.predicted_cost_per_answer,
+                t.note])

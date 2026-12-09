@@ -213,13 +213,15 @@ def optimize_main():
             "reference_cost_per_answer": ref.cost_per_answer if ref else None,
             "selected_cost_per_answer": chosen.cost_per_answer if chosen else None,
             "selected_quality": chosen.quality if chosen else None}
-    write_report(ROOT / args.report, search.trials, STEPS)
+    write_report(ROOT / args.report, search.trials, STEPS, args.min_quality)
     if result.interrupted and ref is None:
         # The reference never completed: keep the existing selected.yaml untouched.
         print(f"stopped early ({result.interrupted}) before the reference run finished; {args.selected_out} "
               f"unchanged. Re-run the same command later: answers so far are cached and reused.")
         sys.exit(3)
-    write_selected(ROOT / args.selected_out, selection, {**meta, "interrupted": result.interrupted or None})
+    extra = {k: v for k, v in meta.items() if k not in ("min_quality", "selected_quality")}
+    write_selected(ROOT / args.selected_out, selection, args.min_quality, chosen,
+                   {**extra, "interrupted": result.interrupted or None})
     print(json.dumps({"selected": result.selected, **meta}, indent=2))
     print(f"wrote {args.selected_out} and {args.report} ({len(search.trials)} rows)")
     if result.interrupted:

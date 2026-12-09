@@ -172,7 +172,9 @@ def load_pipeline(path: Path) -> dict:
 def load_selection(path: Path, models: dict[str, ModelConfig], steps: list[str]) -> dict[str, StepSelection]:
     """Per-step model chains. Falls back to config order when optimize hasn't run yet,
     and drops ids that are no longer in models.yaml so a changed model set never crashes."""
-    raw = load_yaml(path).get("steps", {}) if path.exists() else {}
+    data = load_yaml(path) if path.exists() else {}
+    raw = data.get("steps", {}) or {}
+    fallbacks = data.get("fallbacks", {}) or {}
     # Before optimize has run: quality-first (priciest model first, as a proxy for capability).
     models = {k: v for k, v in models.items() if not v.judge_only}
     default_chain = sorted(models, key=lambda m: -(models[m].price_per_million_tokens.output
@@ -184,6 +186,8 @@ def load_selection(path: Path, models: dict[str, ModelConfig], steps: list[str])
     out: dict[str, StepSelection] = {}
     for step in steps:
         sel = raw.get(step)
+        if isinstance(sel, str):   # guide format: steps: {draft: model}, fallbacks: {draft: [...]}
+            sel = {"model": sel, "fallbacks": fallbacks.get(step) or []}
         if sel and sel.get("model") == "skip":  # optional step turned off by the optimizer
             out[step] = StepSelection(model="skip")
             continue

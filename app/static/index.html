@@ -265,12 +265,12 @@ async function loadResults() {
       <th>understand</th><th>draft</th><th>verify</th><th>stage</th><th>status</th>
       <th class="num">quality</th><th class="num">halluc.</th><th class="num">$/answer</th><th class="num">p50 s</th></tr></thead><tbody>
       ${rows.map(r => `<tr class="${r.status === "passed" ? "passed" : r.status === "reference" ? "ref" : ""}">
-        <td>${esc(r.model_understand)}</td><td>${esc(r.model_draft)}</td><td>${esc(r.model_verify)}</td>
+        <td>${esc(r.understand)}</td><td>${esc(r.draft)}</td><td>${esc(r.verify)}</td>
         <td>${esc(r.stage)}</td><td>${esc(r.status)}</td>
         <td class="num">${(+r.quality).toFixed(3)}</td><td class="num">${(+r.hallucination_rate * 100).toFixed(1)}%</td>
-        <td class="num">${(+r.cost_per_answer).toFixed(5)}</td><td class="num">${(+r.p50_latency_ms / 1000).toFixed(0)}</td></tr>`).join("")}
+        <td class="num">${(+r.cost_per_answer_usd).toFixed(5)}</td><td class="num">${(+r.p50_ms / 1000).toFixed(0)}</td></tr>`).join("")}
       </tbody></table>
-      ${d.selected ? `<div style="margin-top:12px">Selected per step: ${Object.entries(d.selected.steps || {}).map(([k, v]) => `<span class="pill">${esc(k)}: ${esc(v.model)}</span>`).join("")}</div>` : ""}`
+      ${d.selected ? `<div style="margin-top:12px">Selected per step: ${Object.entries(d.selected.steps || {}).map(([k, v]) => `<span class="pill">${esc(k)}: ${esc(typeof v === "string" ? v : v.model)}</span>`).join("")}</div>` : ""}`
     : "No optimize run yet (run <code>optimize</code>).";
   $("#docbox").innerHTML = `<table><thead><tr><th>Document</th><th>Issuer</th><th>Date</th><th>Status</th></tr></thead><tbody>
     ${(d.documents || []).map(x => `<tr><td><a href="/documents/${encodeURIComponent(x.file)}" target="_blank">${esc(x.title || x.file)}</a></td>
