@@ -351,3 +351,52 @@ async def test_no_deadline_or_no_time_left_fails_fast_with_retry_after():
             await r.chat("s", ["a"], REQ, budget)
         assert e.value.kind == "rate_limited" and 0.2 < e.value.retry_after <= 0.4
         assert time.monotonic() - t0 < 0.2              # did not sit in the queue
+
+
+async def test_ledger_waits_for_reservations_not_for_missing_money():
+    ledger = BudgetLedger(1.0)
+    holder = RequestBudget(None)
+    held = await ledger.reserve(0.8, holder)                 # someone else's worst case is in flight
+    waiter = RequestBudget(None, deadline=time.monotonic() + 2)
+    task = asyncio.create_task(ledger.reserve(0.5, waiter))
+    await asyncio.sleep(0.05)
+    assert not task.done()                                   # money exists: waits instead of refusing
+    await ledger.commit(held, 0.3, 10, 10, "s", "m")         # the call cost far less than its worst case
+    res = await asyncio.wait_for(task, 1)
+    assert res.amount == 0.5 and ledger.spent_usd + ledger.reserved_usd <= 1.0
+    # without a deadline (eval/optimize) or when the money is really gone: refuse at once
+    with pytest.raises(BudgetExceeded):
+        await ledger.reserve(0.5, RequestBudget(None))
+    await ledger.commit(res, 0.6, 1, 1, "s", "m")            # spent 0.9 of 1.0
+    t0 = time.monotonic()
+    with pytest.raises(BudgetExceeded):
+        await ledger.reserve(0.2, RequestBudget(None, deadline=time.monotonic() + 5))
+    assert time.monotonic() - t0 < 0.1
+
+
+async def test_ledger_wait_gives_up_at_the_deadline():
+    ledger = BudgetLedger(1.0)
+    await ledger.reserve(0.9, RequestBudget(None))           # never settles
+    t0 = time.monotonic()
+    with pytest.raises(BudgetExceeded):
+        await ledger.reserve(0.5, RequestBudget(None, deadline=time.monotonic() + 0.2))
+    assert 0.15 < time.monotonic() - t0 < 0.5
+
+
+async def test_limiter_serves_earliest_deadline_first():
+    lim = RateLimiter(rpm=1, tpm=10**9, window_s=0.3)
+    await lim.acquire(1)                                     # window full for 0.3 s
+    order = []
+
+    async def call(name, deadline):
+        await lim.acquire(1, deadline)
+        order.append(name)
+
+    now = time.monotonic()
+    late = asyncio.create_task(call("new request", now + 100))
+    await asyncio.sleep(0.01)
+    early = asyncio.create_task(call("request in progress", now + 10))
+    await asyncio.sleep(0.01)
+    assert lim.estimated_wait(1, now + 10) < lim.estimated_wait(1, now + 100)
+    await asyncio.gather(late, early)
+    assert order == ["request in progress", "new request"]   # arrived later, served first

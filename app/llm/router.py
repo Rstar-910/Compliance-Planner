@@ -167,7 +167,7 @@ class LLMRouter:
         # start before the request's deadline; otherwise fail now as rate_limited (HTTP 429).
         retry_after = None
         if busy:
-            waits = {c.id: self.limiters[c.id].estimated_wait(self._tokens(c, req)) for c in busy}
+            waits = {c.id: self.limiters[c.id].estimated_wait(self._tokens(c, req), budget.deadline) for c in busy}
             cfg = min(busy, key=lambda c: waits[c.id])
             retry_after = waits[cfg.id]
             if budget.deadline is not None and self.breakers[cfg.id].allow():
@@ -213,11 +213,11 @@ class LLMRouter:
                 limiter = self.limiters[cfg.id]
                 if limiter.daily_blocked(est_in + max_out):
                     raise DailyQuotaExceeded(f"{cfg.id}: daily token quota exhausted")
-                if limiter.estimated_wait(est_in + max_out) > max_wait:
+                if limiter.estimated_wait(est_in + max_out, budget.deadline) > max_wait:
                     # e.g. a long queue or a long Retry-After pause: try another model instead.
                     raise QueueTimeout(f"{cfg.id}: no rate-limit slot within {max_wait:.0f}s")
                 try:
-                    ev = await asyncio.wait_for(limiter.acquire(est_in + max_out), max_wait)
+                    ev = await asyncio.wait_for(limiter.acquire(est_in + max_out, budget.deadline), max_wait)
                 except asyncio.TimeoutError:
                     raise QueueTimeout(f"{cfg.id}: no rate-limit slot within {max_wait:.0f}s")
                 t0 = time.perf_counter()

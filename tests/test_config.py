@@ -48,7 +48,9 @@ def test_shipped_config_is_valid():
 
 def test_cli_prints_one_line_and_exits_2(tmp_path, monkeypatch, capsys):
     from app import cli
-    monkeypatch.setenv("MODELS_CONFIG", str(write(tmp_path, GOOD.replace("input: 1", "input: -1"))))
+    from app.config import load_settings
+    bad = write(tmp_path, GOOD.replace("input: 1", "input: -1"))
+    monkeypatch.setattr(cli, "settings", lambda: load_settings().model_copy(update={"models_path": bad}))
     monkeypatch.setattr("uvicorn.run", lambda *a, **k: pytest.fail("server must not start"))
     with pytest.raises(SystemExit) as e:
         cli.serve_main()

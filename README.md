@@ -190,6 +190,7 @@ It is data, not prompt text, so adding an amending document is a data change onl
 - **Rate limits:**
   - Each model has a client-side sliding window on requests and tokens per minute, from its `limits`. Waiters are served first come, first served.
   - On a provider 429 the model is paused for its `Retry-After`. If the expected wait is too long, the call falls back to the next model at once.
+  - Waiting calls are served **earliest deadline first**: the later steps of requests already running go before the first step of new ones.
   - **Waiting for capacity:**
     - If a model in the step's chain can start within `LLM_MAX_QUEUE_WAIT_S` (30 s), the best one in fallback order is used.
     - If every model is busy, the call queues on the model whose queue frees up first, as long as it would start before the request's deadline (`REQUEST_TIMEOUT_S`, minus 10 s). Wait estimates count the callers already queued.
@@ -202,6 +203,7 @@ It is data, not prompt text, so adding an amending document is a data change onl
 - **Cost caps:**
   - A per-request cap (`PER_REQUEST_CAP_USD`, which a request's `max_cost_usd` can lower) and a total budget (`TOTAL_BUDGET_USD`, persisted in SQLite).
   - Before every call, the worst-case cost (estimated input plus `max_tokens` output) is reserved against both caps under one lock. If it doesn't fit, the request fails cleanly with **HTTP 402** before any money is spent.
+  - If the money exists but other calls' unsettled worst-case reservations are in the way, the request waits for them to settle (up to its deadline) instead of failing at once.
   - After the call, the actual cost is committed. Timed-out or cancelled calls are charged the reservation, because the provider may still bill them.
 - **Under parallel load:** totals stay exact because all accounting goes through that one lock.
 - **Input:**
@@ -252,11 +254,27 @@ The client provides:
 
 ```bash
 uv venv && uv pip install -e ".[dev]" && ingest   # ingest builds data/index (needed by pipeline tests)
-pytest                                            # server: LLM layer, pipeline, API, optimizer (no network)
+pytest                                            # server: LLM layer, pipeline, API, optimizer, load suite (no network)
 cd client && pip install -e ".[test]" && pytest   # client library
 ```
 
 ## Load and chaos test
+
+**In-process load suite** (`pytest tests/load`, about 15 s, no network). It runs the real app (API, router, ledger, retrieval) against a fake provider. Time is compressed: a 1 s window stands in for a provider's minute. Results go to `reports/loadtest.json`. Latest run:
+
+| Test | Result |
+|---|---|
+| 30 / 50 parallel requests, 2 models at 40 requests and 60k tokens per window | all 200; peak per window: 40 requests / 56,255 tokens (limit 40 / 60,000); server total = sum of `X-Cost-USD` |
+| Primary model failing (500s, 429s with `Retry-After`, hangs past its timeout) | 30 of 30 answered; steps served {'a': 34, 'b': 56} |
+| All providers down / all timing out | 10 × 502 `upstream_error` / 10 × 504 `upstream_timeout` |
+| Total budget runs out mid-load (30 requests, $0.15) | 20 × 200, 10 × 402; 94.6% of the budget used, never crossed |
+| More load than capacity (20 requests, 3 calls per window, 3 s timeout) | 3 × 200 (the most that fit), 17 × 429 with `Retry-After` [1, 2, 3]; no 5xx |
+
+Two problems this suite found, and their fixes:
+- **Overload: every request started, none finished.** First-come-first-served queues let each new request's first step jump ahead of the later steps of requests already running. In the over-capacity test, 0 of 20 requests completed, and all paid for their first call. Waiters are now served earliest deadline first, so requests already running finish, and new ones get a 429 before spending anything (3 of 20 complete, the maximum possible).
+- **The budget refused requests while money was left.** Every in-flight call holds its worst-case reservation (a draft reserves about twice what it costs), so concurrent drafts locked out other requests that could have been paid for. A request now waits for those reservations to settle, up to its deadline, instead of getting 402 straight away. With $0.15 and realistic call times, that answered 20 of 30 requests (was 12) and used 95% of the budget (was 60%). The budget is still never crossed.
+
+**Against a running server** (real HTTP, fault-injecting fake provider):
 
 ```bash
 docker compose --profile chaos up -d    # fake provider (:9000) + a server wired to it (:8001)

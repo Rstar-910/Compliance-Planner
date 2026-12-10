@@ -14,6 +14,7 @@ concurrent requests. Global spend is persisted to SQLite so a restart doesn't re
 from __future__ import annotations
 
 import asyncio
+import time
 import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,7 +68,7 @@ class BudgetLedger:
         self.input_tokens = 0
         self.output_tokens = 0
         self.calls = 0
-        self._lock = asyncio.Lock()
+        self._lock = asyncio.Condition()     # one lock for all accounting; notified when money frees up
         self._db: sqlite3.Connection | None = None
         if persist_path is not None:
             persist_path.parent.mkdir(parents=True, exist_ok=True)
@@ -90,14 +91,28 @@ class BudgetLedger:
         return self.total_usd - self.spent_usd - self.reserved_usd
 
     async def reserve(self, amount: float, req: RequestBudget) -> Reservation:
+        """Reserve the worst-case cost of a call against the request cap and the total budget.
+
+        If the total budget has the money but other calls' unsettled worst-case reservations are in
+        the way, wait for them to settle (up to the request's deadline) rather than refuse: most
+        calls cost far less than their worst case. A reservation is still only granted when it
+        fits alongside everything reserved, so the budget can never be crossed."""
         async with self._lock:
-            if amount > req.remaining + _EPS:
-                raise BudgetExceeded("request", amount, req.remaining)
-            if amount > self.remaining + _EPS:
-                raise BudgetExceeded("total", amount, self.remaining)
-            req.reserved_usd += amount
-            self.reserved_usd += amount
-            return Reservation(amount, req)
+            while True:
+                if amount > req.remaining + _EPS:
+                    raise BudgetExceeded("request", amount, req.remaining)
+                if amount <= self.remaining + _EPS:
+                    req.reserved_usd += amount
+                    self.reserved_usd += amount
+                    return Reservation(amount, req)
+                left = None if req.deadline is None else req.deadline - time.monotonic()
+                money_exists = self.total_usd is not None and amount <= self.total_usd - self.spent_usd + _EPS
+                if not (money_exists and self.reserved_usd > 0 and left is not None and left > 0):
+                    raise BudgetExceeded("total", amount, self.remaining)
+                try:
+                    await asyncio.wait_for(self._lock.wait(), left)
+                except asyncio.TimeoutError:
+                    raise BudgetExceeded("total", amount, self.remaining) from None
 
     async def commit(self, res: Reservation, cost: float, input_tokens: int, output_tokens: int,
                      step: str, model_id: str, latency_ms: float = 0.0) -> None:
@@ -113,10 +128,12 @@ class BudgetLedger:
             self.output_tokens += output_tokens
             self.calls += 1
             self._persist()
+            self._lock.notify_all()
 
     async def release(self, res: Reservation) -> None:
         async with self._lock:
             self._settle(res)
+            self._lock.notify_all()
 
     async def record_cached(self, req: RequestBudget, step: str, model_id: str,
                             input_tokens: int, output_tokens: int, cost: float, latency_ms: float = 0.0) -> None:
