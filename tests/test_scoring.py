@@ -38,3 +38,24 @@ def test_forbidden_statement_costs_a_key_point_only_with_real_evidence():
 def test_judge_prompt_lists_forbidden_statements():
     user = scoring.judge_user(SCEN, scoring.answer_items(ANSWER))
     assert "FORBIDDEN STATEMENTS" in user and "Market orders are permitted" in user
+
+
+def test_handcheck_sample_and_agreement(tmp_path):
+    import csv
+    import json
+
+    from eval import handcheck
+    ans = tmp_path / "a.jsonl"
+    judge = {"points": [{"n": 1, "evidence": "A1", "section_ok": True}, {"n": 2, "evidence": None}], "items": []}
+    ans.write_text(json.dumps({"id": "S16", "ok": True, "answer": ANSWER, "judge": judge}) + "\n")
+    out = tmp_path / "h.csv"
+    handcheck.sample(ans, 10, 1, out)
+    rows = list(csv.DictReader(open(out)))
+    assert rows and rows[0]["judge_item"] and rows[0]["answer"]
+    rows[0]["human_covered"] = "0"            # human disagrees: the judge gave credit
+    with open(out, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=handcheck.COLS)
+        w.writeheader()
+        w.writerows(rows)
+    r = handcheck.score(out)
+    assert r["graded"] == 1 and r["judge_more_lenient"] == 1 and r["exact_agreement"] == 0.0

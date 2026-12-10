@@ -20,7 +20,16 @@ import json
 import sys
 from pathlib import Path
 
+from eval import scoring
+
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def is_covered(v: dict, ids: set[str]) -> bool:
+    """Same rule as eval/scoring.combine: the judge must name a real answer item as evidence
+    (older verdicts used a plain "covered" flag)."""
+    ev = v.get("evidence")
+    return (str(ev) in ids) if ev else bool(v.get("covered"))
 
 
 def pages_of(cits) -> set[tuple[str, int]]:
@@ -57,6 +66,7 @@ def main(path: str):
         for it in ans["plan"] + ans["not_allowed"]:
             final_cited |= pages_of(it["citations"])
         verdict = {int(p.get("n", 0)): p for p in jd.get("points", []) if isinstance(p, dict)}
+        ids = {i["id"] for i in scoring.answer_items(ans)}
         for n, pt in enumerate(s["must_include"], 1):
             n_points += 1
             gold = pages_of(pt["citations"])
@@ -64,7 +74,8 @@ def main(path: str):
                 with_cites += 1
                 retrieved_any += near(gold, retrieved, 0)
             v = verdict.get(n, {})
-            if v.get("covered") and v.get("section_ok", True):
+            hit = is_covered(v, ids)
+            if hit and v.get("section_ok", True):
                 covered += 1
                 continue
             if not gold:
@@ -77,7 +88,7 @@ def main(path: str):
                 cat = "verifier_drop"
             else:
                 cat = "generation_miss"
-            if v.get("covered") and not v.get("section_ok", True):
+            if hit and not v.get("section_ok", True):
                 cat = "wrong_section"
             cats[cat] += 1
             for t in s["category"]:
