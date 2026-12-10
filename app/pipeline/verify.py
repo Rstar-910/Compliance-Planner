@@ -21,6 +21,7 @@ from rapidfuzz import fuzz
 from app.ingest.chunk import MIN_PAGE_WORDS, content_words
 
 QUOTE_THRESHOLD = 90.0
+MAX_QUOTE_WORDS = 25
 _TRANS = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-",
                         "—": "-", " ": " ", "": " ", "•": " "})
 
@@ -57,6 +58,19 @@ def _exact_span(original: str, normalized_span: str) -> str | None:
     pattern = r"[\s\-]*".join(re.escape(w) for w in words)
     m = re.search(pattern, unicodedata.normalize("NFKC", original).translate(_TRANS), flags=re.I)
     return _display(m.group(0)) if m else _display(normalized_span)
+
+
+def trim_quote(span: str, claim: str, max_words: int = MAX_QUOTE_WORDS) -> str:
+    """Cut a long verbatim quote to the `max_words` window that shares the most words with the claim
+    (earliest window on ties). The result is still a contiguous piece of the source text."""
+    words = span.split()
+    if len(words) <= max_words:
+        return span
+    want = {w for w in re.findall(r"[a-z0-9]+", claim.lower()) if len(w) > 2}
+    def score(i: int) -> int:
+        return len(want & {w for x in words[i:i + max_words] for w in re.findall(r"[a-z0-9]+", x.lower())})
+    best = max(range(len(words) - max_words + 1), key=lambda i: (score(i), -i))
+    return " ".join(words[best:best + max_words])
 
 
 def parse_label(label: str) -> list[str]:
@@ -116,6 +130,10 @@ def check_citations(items: list[dict], labels: dict, page_text, stats: dict, doc
                 stats["bad_quotes"] += 1
                 continue
             r, span = found
+            claim = " ".join(str(item.get(k, "")) for k in ("step", "why", "what", "alternative"))
+            if len(span.split()) > MAX_QUOTE_WORDS:
+                span = trim_quote(span, claim)
+                stats["quotes_trimmed"] = stats.get("quotes_trimmed", 0) + 1
             c = {"document": r.chunk.document, "page": r.chunk.page, "quote": span}
             if getattr(r, "status", "") == "superseded":
                 moved = redirect(r, span)

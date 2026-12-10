@@ -40,7 +40,7 @@ Produce a compliant way to do what the scenario wants:
 
 Rules:
 1. Every plan and not_allowed item needs at least one citation: {"chunk": "C<n>", "quote": "<exact words>"}.
-   The quote must be copied VERBATIM from that excerpt (8-30 words, no paraphrase, no ellipsis).
+   The quote must be copied VERBATIM from that excerpt (8-25 words, no paraphrase, no ellipsis).
    Keep "step", "why", "what" and "alternative" short (one sentence each, under 35 words).
 2. Only state what the cited quote actually says. If no excerpt supports a point, put it in open_questions.
 3. Each excerpt shows its document (see the Documents legend for issuer, type, date and status). When two excerpts

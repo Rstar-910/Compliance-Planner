@@ -181,3 +181,15 @@ def test_item_only_in_a_superseded_document_is_reported_not_cited():
     [(item, sources)] = stats["superseded_only"]
     assert item["step"] == "Get CTCL permission" and sources == [("10.pdf", "11.pdf")]
     assert stats["superseded_dropped"] == 1
+
+
+# ---------------------------------------------------------------- quote length
+from app.pipeline.verify import trim_quote  # noqa: E402
+
+
+def test_long_quotes_are_cut_to_the_window_that_supports_the_claim():
+    span = ("The trading member shall ensure that the systems are audited every year by an independent auditor "
+            "and that orders from clients using API access are tagged with the unique algo ID issued by the exchange")
+    out = trim_quote(span, "Tag API orders with the exchange-issued algo ID")
+    assert len(out.split()) == 25 and out in span and "algo ID issued by the exchange" in out
+    assert trim_quote("short quote stays as it is", "anything") == "short quote stays as it is"

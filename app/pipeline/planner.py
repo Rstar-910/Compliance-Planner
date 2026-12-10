@@ -90,7 +90,7 @@ class Planner:
         sel = selection or self.selection
         models_used: list[dict] = []
         stats = {"citations": 0, "bad_quotes": 0, "relabelled": 0, "dropped_items": 0, "llm_unsupported": 0,
-                 "superseded_redirected": 0, "superseded_dropped": 0}
+                 "superseded_redirected": 0, "superseded_dropped": 0, "quotes_trimmed": 0}
 
         # 1. understand
         try:
@@ -138,6 +138,18 @@ class Planner:
             except (AllModelsFailed, PipelineError) as e:
                 log.warning("verify step unavailable: %s", e)
                 verify_status = "unavailable"
+
+        # Never an empty 200 without explanation: say why there is no plan.
+        drafted = len(draft.get("plan") or []) + len(draft.get("not_allowed") or [])
+        if not plan_items and not na_items:
+            if drafted:
+                why = (f"The model drafted {drafted} item(s), but none survived verification: their quotes were not "
+                       "found on the cited pages, were not supported, or came only from superseded documents.")
+            else:
+                why = "The model did not draft any plan step or prohibition from the retrieved excerpts."
+            open_q.insert(0, {"question": "The documents found did not support a confident plan for this scenario. "
+                                          "Can it be rephrased with more detail (who is involved, what they want to do)?",
+                              "why_unclear": why})
 
         result = {
             "plan": [{"step": str(i.get("step", "")), "why": str(i.get("why", "")), "citations": i["citations"]}
