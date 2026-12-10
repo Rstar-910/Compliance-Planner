@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 ROOT = Path(os.environ.get("APP_ROOT") or Path(__file__).resolve().parent.parent)
 
@@ -35,16 +35,20 @@ def llm_timeout_s() -> float:
     return float(os.environ.get("LLM_TIMEOUT_S", "60"))
 
 
+class ConfigError(ValueError):
+    """A config file is invalid. The message names the file, the entry and the field."""
+
+
 class Price(BaseModel):
-    input: float = 0.0   # USD per million input tokens
-    output: float = 0.0  # USD per million output tokens
+    input: float = Field(default=0.0, ge=0)   # USD per million input tokens
+    output: float = Field(default=0.0, ge=0)  # USD per million output tokens
 
 
 class Limits(BaseModel):
-    requests_per_minute: int = 60
-    tokens_per_minute: int = 100_000
-    max_concurrency: int | None = None  # optional cap on in-flight calls (useful for local models)
-    tokens_per_day: int | None = None   # optional daily token cap (free tiers); counted from process start
+    requests_per_minute: int = Field(default=60, gt=0)
+    tokens_per_minute: int = Field(default=100_000, gt=0)
+    max_concurrency: int | None = Field(default=None, gt=0)  # optional cap on in-flight calls (local models)
+    tokens_per_day: int | None = Field(default=None, gt=0)   # optional daily token cap (free tiers)
 
 
 class ModelConfig(BaseModel):
@@ -56,8 +60,8 @@ class ModelConfig(BaseModel):
     price_per_million_tokens: Price = Field(default_factory=Price)
     limits: Limits = Field(default_factory=Limits)
     # Optional knobs (all have safe defaults):
-    timeout_s: float = Field(default_factory=llm_timeout_s)   # default: LLM_TIMEOUT_S (60)
-    max_output_tokens: int = 4096
+    timeout_s: float = Field(default_factory=llm_timeout_s, gt=0)   # default: LLM_TIMEOUT_S (60)
+    max_output_tokens: int = Field(default=4096, gt=0)
     json_mode: bool = True                 # send response_format=json_object (OpenAI API only)
     max_tokens_param: str = "max_tokens"   # some OpenAI models want "max_completion_tokens"
     temperature: float | None = 0.0
@@ -154,14 +158,38 @@ def load_yaml(path: Path) -> dict:
         return _expand_env(yaml.safe_load(f) or {})
 
 
+# The documented minimum for an entry in models.yaml. Defaults in the classes above are for code
+# and tests; a config file must state these explicitly (a missing price would make a model "free"
+# and the budget blind to it).
+REQUIRED_FIELDS = {"": ["id", "api", "base_url", "api_key_env", "model", "price_per_million_tokens", "limits"],
+                   "price_per_million_tokens": ["input", "output"],
+                   "limits": ["requests_per_minute", "tokens_per_minute"]}
+
+
 def load_models(path: Path) -> dict[str, ModelConfig]:
+    """models.yaml -> {id: ModelConfig}. Raises ConfigError naming the entry and field on any problem."""
     data = load_yaml(path)
-    models = [ModelConfig(**m) for m in data.get("models", [])]
+    entries = data.get("models") if isinstance(data, dict) else None
+    if not entries or not isinstance(entries, list):
+        raise ConfigError(f"{path}: no models configured (expected a 'models:' list)")
+    models = []
+    for n, m in enumerate(entries, 1):
+        name = f"model '{m.get('id')}'" if isinstance(m, dict) and m.get("id") else f"model #{n}"
+        if not isinstance(m, dict):
+            raise ConfigError(f"{path}: {name}: expected a mapping of fields")
+        missing = [f"{sect + '.' if sect else ''}{f}" for sect, fields in REQUIRED_FIELDS.items()
+                   for f in fields if f not in (m.get(sect) or {} if sect else m)]
+        if missing:
+            raise ConfigError(f"{path}: {name}: missing required field(s): {', '.join(missing)}")
+        try:
+            models.append(ModelConfig(**m))
+        except ValidationError as e:
+            problems = "; ".join(f"{'.'.join(map(str, err['loc']))}: {err['msg']}" for err in e.errors())
+            raise ConfigError(f"{path}: {name}: {problems}") from None
     ids = [m.id for m in models]
-    if len(ids) != len(set(ids)):
-        raise ValueError(f"duplicate model ids in {path}")
-    if not models:
-        raise ValueError(f"no models configured in {path}")
+    dupes = sorted({i for i in ids if ids.count(i) > 1})
+    if dupes:
+        raise ConfigError(f"{path}: duplicate model id(s): {', '.join(dupes)}")
     return {m.id: m for m in models}
 
 

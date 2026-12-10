@@ -49,6 +49,8 @@ models:
     #           limits.tokens_per_day (free-tier daily caps: the router and optimizer stay under them)
 ```
 
+All fields above are required (`api_key_env: null` for a local model that needs no key). Prices must be ≥ 0 and limits > 0. A bad entry stops `serve`, `evaluate`, `optimize` and `ingest` with one line naming the file, the model and the field, for example `config error: config/models.yaml: model 'small-fast': limits.requests_per_minute: Input should be greater than 0`.
+
 How models are handled:
 - **Missing key:** a model whose key variable is unset is skipped, not treated as an error.
 - **Environment expansion:** `${VAR:-default}` is expanded, e.g. for an Ollama host.

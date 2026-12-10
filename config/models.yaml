@@ -3,7 +3,9 @@
 # (api: anthropic) works. A model whose api_key_env is unset is skipped (not an error).
 # ${VAR:-default} is expanded from the environment.
 #
-# Required per model: id, api, base_url, api_key_env, model, price_per_million_tokens, limits.
+# Required per model: id, api, base_url, api_key_env, model, price_per_million_tokens {input, output} (>= 0),
+#                     limits {requests_per_minute, tokens_per_minute} (> 0). A bad entry stops startup with an
+#                     error naming the model and field. A local model that needs no key: api_key_env: null.
 # Optional: timeout_s (60), max_output_tokens (4096), json_mode (true: send response_format=json_object),
 #           max_tokens_param ("max_tokens"), temperature (0), extra_body ({}), limits.max_concurrency,
 #           family (vendor prefix of `model`; the eval judge never grades its own family),

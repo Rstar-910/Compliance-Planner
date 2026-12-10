@@ -3,18 +3,31 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import json
 import logging
 import os
 import sys
 from pathlib import Path
 
-from app.config import ROOT, StepSelection, load_models, load_pipeline, settings
+from app.config import ROOT, ConfigError, StepSelection, load_models, load_pipeline, settings
 from app.llm.budget import BudgetLedger
 from app.llm.router import ResponseCache
 from app.llm.types import BudgetExceeded
 
 log = logging.getLogger("cli")
+
+
+def _config_errors(main):
+    """Show a bad config file as one clear line (file, entry, field) instead of a traceback."""
+    @functools.wraps(main)
+    def wrapper(*a, **kw):
+        try:
+            return main(*a, **kw)
+        except ConfigError as e:
+            print(f"config error: {e}", file=sys.stderr)
+            sys.exit(2)
+    return wrapper
 
 
 def _setup_logging():
@@ -47,6 +60,7 @@ def _judge_panel(models, pipeline_path, judge: str | None, alternate: str | None
 
 
 # ---------------------------------------------------------------- ingest
+@_config_errors
 def ingest_main():
     _setup_logging()
     from app.ingest.index import build_index
@@ -56,13 +70,16 @@ def ingest_main():
 
 
 # ---------------------------------------------------------------- serve
+@_config_errors
 def serve_main():
     import uvicorn
+    load_models(settings().models_path)   # fail at startup, with a clear message, on a bad models.yaml
     uvicorn.run("app.api:app", host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("PORT", "8000")),
                 workers=1)
 
 
 # ---------------------------------------------------------------- evaluate
+@_config_errors
 def evaluate_main():
     _setup_logging()
     ap = argparse.ArgumentParser(prog="python -m eval.run", description="Run the planner on the eval set and score it.")
@@ -147,6 +164,7 @@ async def probe_models(rt, models) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- optimize
+@_config_errors
 def optimize_main():
     _setup_logging()
     ap = argparse.ArgumentParser(prog="python -m optimize", description="Search the cheapest model per step that meets a quality bar.")

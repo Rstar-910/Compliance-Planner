@@ -29,11 +29,11 @@ def models_yaml(tmp_path):
     p = tmp_path / "models.yaml"
     p.write_text("""
 models:
-  - {id: big, api: openai, base_url: http://x/v1, model: big, price_per_million_tokens: {input: 3, output: 15},
+  - {id: big, api: openai, base_url: http://x/v1, api_key_env: null, model: big, price_per_million_tokens: {input: 3, output: 15},
      limits: {requests_per_minute: 1000, tokens_per_minute: 10000000}}
-  - {id: small, api: openai, base_url: http://x/v1, model: small, price_per_million_tokens: {input: 0.1, output: 0.4},
+  - {id: small, api: openai, base_url: http://x/v1, api_key_env: null, model: small, price_per_million_tokens: {input: 0.1, output: 0.4},
      limits: {requests_per_minute: 1000, tokens_per_minute: 10000000}}
-  - {id: down-rl, api: openai, base_url: http://x/v1, model: d, price_per_million_tokens: {input: 5, output: 20},
+  - {id: down-rl, api: openai, base_url: http://x/v1, api_key_env: null, model: d, price_per_million_tokens: {input: 5, output: 20},
      limits: {requests_per_minute: 1000, tokens_per_minute: 10000000}}
 """)
     return p
