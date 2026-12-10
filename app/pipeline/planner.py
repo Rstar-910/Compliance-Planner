@@ -84,6 +84,31 @@ class Planner:
         except ValueError as e:
             raise PipelineError(f"step '{step}': model output was not valid JSON after repair") from e
 
+    async def _expand_if_thin(self, draft: dict, analysis: dict, chain: list[str], system: str, user: str,
+                              budget: RequestBudget, models_used: list) -> dict:
+        """One retry when a draft is too thin for the scenario: at most 2 plan/not_allowed items AND fewer
+        items + open questions than the issues the understand step found (baseline: S03 drafted 2 items
+        for 6 issues, and one verifier rejection then emptied the answer). Open questions count, so a
+        scenario the documents do not cover is not pushed to invent rules. Any failure keeps the draft."""
+        def n(key):
+            return len([i for i in (draft.get(key) or []) if isinstance(i, dict)])
+        items, n_issues = n("plan") + n("not_allowed"), len(analysis.get("issues") or [])
+        if items > 2 or items + n("open_questions") >= n_issues:
+            return draft
+        req = ChatRequest(messages=[{"role": "system", "content": system}, {"role": "user", "content": user},
+                                    {"role": "assistant", "content": json.dumps(draft)[:6000]},
+                                    {"role": "user", "content": prompts.draft_expand(items, n_issues)}],
+                          max_tokens=self._max_tokens("draft"), json_mode=True)
+        try:
+            res = await self.router.chat("draft", chain, req, budget)
+            models_used.append({"step": "draft:expand", "model": res.model_id})
+            bigger = parse_json(res.text)
+        except (BudgetExceeded, AllModelsFailed, ValueError) as e:
+            log.warning("thin draft not expanded: %s", e)
+            return draft
+        grown = len([i for k in ("plan", "not_allowed") for i in (bigger.get(k) or []) if isinstance(i, dict)])
+        return bigger if grown >= items else draft
+
     async def plan(self, scenario: str, budget: RequestBudget,
                    selection: dict[str, StepSelection] | None = None, trace: bool = False) -> dict:
         t0 = time.perf_counter()
@@ -109,6 +134,8 @@ class Planner:
         # 3. draft
         draft = await self._json_step("draft", sel["draft"].chain, prompts.DRAFT_SYSTEM,
                                       prompts.draft_user(scenario, analysis, excerpts), budget, models_used)
+        draft = await self._expand_if_thin(draft, analysis, sel["draft"].chain, prompts.DRAFT_SYSTEM,
+                                           prompts.draft_user(scenario, analysis, excerpts), budget, models_used)
         raw_draft = json.loads(json.dumps(draft))  # deep copy for evaluation of the unverified answer
 
         plan_items = [i for i in (draft.get("plan") or []) if isinstance(i, dict)]

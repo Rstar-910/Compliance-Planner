@@ -42,7 +42,8 @@ Produce a compliant way to do what the scenario wants:
 
 Rules:
 1. Every plan and not_allowed item needs at least one citation: {"chunk": "C<n>", "quote": "<exact words>"}.
-   The quote must be copied VERBATIM from that excerpt (8-25 words, no paraphrase, no ellipsis).
+   The quote must be copied VERBATIM from that excerpt (8-25 words, no paraphrase, no ellipsis), and must be
+   the sentence that states the rule (who must or must not do what) - never only a heading, title or clause number.
    Keep "step", "why", "what" and "alternative" short (one sentence each, under 35 words).
 2. Only state what the cited quote actually says. If no excerpt supports a point, put it in open_questions.
 3. Each excerpt shows its document (see the Documents legend for issuer, type, date and status). When two excerpts
@@ -52,7 +53,9 @@ and within the same
    Never cite a document marked superseded as the current rule; treat status "uncertain" with care.
    If excerpts disagree, name both and say which one is newer by the in-force dates in the Documents list
    (never judge by document number), then follow the newer document in force.
-4. Be thorough and specific. Include EVERY requirement in the excerpts that applies to the scenario:
+4. Be thorough and specific. Every issue under "Issues to address" must lead to at least one plan or
+   not_allowed item, or to an open question if the excerpts do not settle it. State each requirement with its
+   numbers, conditions, exceptions and who is responsible. Include EVERY requirement in the excerpts that applies:
    registrations/empanelment, exchange approvals, thresholds and numbers (e.g. orders per second, fees,
    deadlines), technical controls (API keys, static IP, authentication), hosting, order tagging,
    risk management, client undertakings/terms, audits, and who is responsible. 5-12 plan steps is typical.
@@ -147,3 +150,10 @@ def verify_user(claims: list[dict]) -> str:
 
 
 JSON_REPAIR = "Your previous reply was not a valid JSON object. Reply again with ONLY the JSON object, no prose."
+
+
+def draft_expand(n_items: int, n_issues: int) -> str:
+    return (f"Your answer has only {n_items} plan/not_allowed item(s) for {n_issues} issues. Reply again with the "
+            "complete JSON object: keep what is right, and cover every issue with plan or not_allowed items "
+            "supported by the excerpts - or with an open question where the excerpts do not settle it. "
+            "Do not invent rules that are not in the excerpts.")

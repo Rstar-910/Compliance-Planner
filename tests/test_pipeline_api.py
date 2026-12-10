@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 
 import httpx
@@ -331,3 +332,41 @@ def test_document_legend_is_newest_first_with_dates_and_relations(index):
     d14 = next(line for line in legend.splitlines() if line.startswith("D14"))
     assert "in force from 2026-11-09" in d14 and "replaces D13" in d14
     assert "never by their number" in legend
+
+
+class ThinDraftLLM(FakeLLM):
+    """Understand finds 5 issues; the first draft has 1 item; an expand request gets the full draft."""
+
+    def __init__(self, open_questions=0):
+        super().__init__()
+        self.open_questions = open_questions
+        self.expand_requests = 0
+
+    async def __call__(self, http, cfg, req):
+        system, last = req.messages[0]["content"], req.messages[-1]["content"]
+        if "analyse business scenarios" in system:
+            return json.dumps({"issues": [f"issue {i}" for i in range(5)], "queries": ["static IP API key"]}), 50, 20
+        if "Your answer has only" in last:
+            self.expand_requests += 1
+            return await super().__call__(http, cfg, req)              # the normal (fuller) fake draft
+        text, i, o = await super().__call__(http, cfg, req)
+        if "Excerpts:" in "\n".join(m["content"] for m in req.messages) and "You check citations" not in system:
+            d = json.loads(text)
+            d["plan"], d["not_allowed"] = d["plan"][:1], []
+            d["open_questions"] = [{"question": f"q{k}", "why_unclear": "x"} for k in range(self.open_questions)]
+            text = json.dumps(d)
+        return text, i, o
+
+
+async def test_thin_draft_gets_one_expand_retry(index, models_yaml, tmp_path):
+    fake = ThinDraftLLM()
+    out = await runtime(index, models_yaml, tmp_path, fake).planner.plan(SCENARIO, RequestBudget(cap_usd=1.0))
+    assert fake.expand_requests == 1
+    assert "draft:expand" in [m["step"] for m in out["usage"]["models"]]
+    assert len(out["plan"]) + len(out["not_allowed"]) > 1
+
+
+async def test_thin_draft_with_open_questions_covering_the_issues_is_left_alone(index, models_yaml, tmp_path):
+    fake = ThinDraftLLM(open_questions=4)                          # 1 item + 4 open questions >= 5 issues
+    await runtime(index, models_yaml, tmp_path, fake).planner.plan(SCENARIO, RequestBudget(cap_usd=1.0))
+    assert fake.expand_requests == 0
