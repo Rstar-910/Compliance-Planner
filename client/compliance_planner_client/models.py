@@ -55,3 +55,4 @@ class PlanResponse(_Model):
     not_allowed: list[NotAllowed]
     open_questions: list[OpenQuestion]
     usage: Usage
+    request_id: str | None = None   # from the X-Request-ID response header (quote it when reporting issues)

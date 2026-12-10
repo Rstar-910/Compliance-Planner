@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+import uuid
 
 import httpx
 
@@ -27,7 +28,20 @@ RETRY_STATUSES = {429, 502, 503}
 DEFAULT_TIMEOUT = 200.0  # server-side request timeout is 180 s by default
 
 
+def _cost(resp: httpx.Response) -> float | None:
+    try:
+        return float(resp.headers["x-cost-usd"])
+    except (KeyError, ValueError):
+        return None
+
+
 def _error_from(resp: httpx.Response) -> PlannerError:
+    err = _typed_error(resp)
+    err.request_id, err.cost_usd = resp.headers.get("x-request-id"), _cost(resp)
+    return err
+
+
+def _typed_error(resp: httpx.Response) -> PlannerError:
     try:
         err = resp.json().get("error", {})
         etype, msg = err.get("type"), err.get("message") or resp.text
@@ -76,7 +90,9 @@ class _Base:
     def _parse(resp: httpx.Response) -> PlanResponse:
         if resp.status_code != 200:
             raise _error_from(resp)
-        return PlanResponse.model_validate(resp.json())
+        out = PlanResponse.model_validate(resp.json())
+        out.request_id = resp.headers.get("x-request-id")
+        return out
 
 
 class PlannerClient(_Base):
@@ -93,12 +109,16 @@ class PlannerClient(_Base):
         super().__init__(base_url, timeout, max_retries, backoff_base, backoff_cap, headers)
         self._http = httpx.Client(base_url=self.base_url, timeout=timeout, headers=self.headers, transport=transport)
 
-    def plan(self, scenario: str | PlanRequest, max_cost_usd: float | None = None) -> PlanResponse:
+    def plan(self, scenario: str | PlanRequest, max_cost_usd: float | None = None,
+             request_id: str | None = None) -> PlanResponse:
+        """request_id is sent as X-Request-ID on every attempt (generated if omitted), so the server's
+        logs tie a call's retries together."""
         body = self._body(scenario, max_cost_usd)
+        headers = {"X-Request-ID": request_id or uuid.uuid4().hex[:16]}
         last: Exception | None = None
         for attempt in range(self.max_retries + 1):
             try:
-                resp = self._http.post("/v1/plan", json=body)
+                resp = self._http.post("/v1/plan", json=body, headers=headers)
                 return self._parse(resp)
             except httpx.TimeoutException as e:
                 raise TimeoutError(f"no response within {self.timeout}s") from e
@@ -139,12 +159,16 @@ class AsyncPlannerClient(_Base):
         self._http = httpx.AsyncClient(base_url=self.base_url, timeout=timeout, headers=self.headers,
                                        transport=transport, limits=httpx.Limits(max_connections=max_connections))
 
-    async def plan(self, scenario: str | PlanRequest, max_cost_usd: float | None = None) -> PlanResponse:
+    async def plan(self, scenario: str | PlanRequest, max_cost_usd: float | None = None,
+             request_id: str | None = None) -> PlanResponse:
+        """request_id is sent as X-Request-ID on every attempt (generated if omitted), so the server's
+        logs tie a call's retries together."""
         body = self._body(scenario, max_cost_usd)
+        headers = {"X-Request-ID": request_id or uuid.uuid4().hex[:16]}
         last: Exception | None = None
         for attempt in range(self.max_retries + 1):
             try:
-                resp = await self._http.post("/v1/plan", json=body)
+                resp = await self._http.post("/v1/plan", json=body, headers=headers)
                 return self._parse(resp)
             except httpx.TimeoutException as e:
                 raise TimeoutError(f"no response within {self.timeout}s") from e

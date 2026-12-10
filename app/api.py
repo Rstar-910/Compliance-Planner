@@ -14,6 +14,11 @@ Errors are always {"error": {"type": "...", "message": "..."}}:
   503 service_unavailable no usable model (e.g. no API key set) or index not loaded
   504 upstream_timeout    all models timed out after retries and fallback, or the request timed out
   500 internal_error      unexpected bug
+
+Every /v1/plan response, success or error, carries:
+  X-Request-ID      the client's X-Request-ID if it sent a safe one (<= 64 of [A-Za-z0-9._-]), else a new id
+  X-Cost-USD        what this request spent (including failed, retried and timed-out calls)
+  X-Input-Tokens / X-Output-Tokens
 """
 from __future__ import annotations
 
@@ -23,7 +28,9 @@ import json
 import logging
 import math
 import os
+import re
 import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -57,6 +64,19 @@ def error(status: int, type_: str, message: str, headers: dict | None = None) ->
                         headers=headers)
 
 
+_SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def request_id_from(request: Request) -> str:
+    rid = request.headers.get("x-request-id", "")
+    return rid if _SAFE_ID.match(rid) else uuid.uuid4().hex[:16]
+
+
+def usage_headers(rid: str, budget: RequestBudget) -> dict:
+    return {"X-Request-ID": rid, "X-Cost-USD": f"{budget.spent_usd:.6f}",
+            "X-Input-Tokens": str(budget.input_tokens), "X-Output-Tokens": str(budget.output_tokens)}
+
+
 def create_app(runtime: Runtime | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -68,9 +88,10 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     app = FastAPI(title="Compliance Planner", version="0.1.0", lifespan=lifespan)
 
     @app.exception_handler(RequestValidationError)
-    async def _validation(_: Request, exc: RequestValidationError):
+    async def _validation(request: Request, exc: RequestValidationError):
         msg = "; ".join(f"{'.'.join(map(str, e['loc'][1:])) or 'body'}: {e['msg']}" for e in exc.errors())
-        return error(422, "invalid_request", msg or "invalid request body")
+        return error(422, "invalid_request", msg or "invalid request body",
+                     headers=usage_headers(request_id_from(request), RequestBudget(cap_usd=0)))
 
     @app.exception_handler(Exception)
     async def _unhandled(_: Request, exc: Exception):
@@ -155,15 +176,25 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         app.mount("/documents", StaticFiles(directory=docs_dir), name="documents")
 
     @app.post("/v1/plan")
-    async def plan(req: PlanRequest):
+    async def plan(req: PlanRequest, request: Request):
         rt: Runtime = app.state.rt
+        rid = request_id_from(request)
         server_cap = rt.settings.per_request_cap_usd
         cap = min(req.max_cost_usd, server_cap) if req.max_cost_usd else server_cap
         budget = RequestBudget(cap_usd=cap, deadline=time.monotonic() + rt.settings.request_timeout_s)
         try:
+            resp = await _run_plan(rt, req, budget, cap)
+        except Exception:
+            log.exception("unhandled error")
+            resp = error(500, "internal_error", "internal server error")
+        resp.headers.update(usage_headers(rid, budget))
+        return resp
+
+    async def _run_plan(rt: Runtime, req: PlanRequest, budget: RequestBudget, cap: float) -> JSONResponse:
+        try:
             async with app.state.inflight:
-                return await asyncio.wait_for(rt.planner.plan(req.scenario, budget),
-                                              rt.settings.request_timeout_s)
+                return JSONResponse(await asyncio.wait_for(rt.planner.plan(req.scenario, budget),
+                                                           rt.settings.request_timeout_s))
         except BudgetExceeded as e:
             return error(402, "budget_exceeded",
                          f"{e} (request cap ${cap:.4f}; spent so far ${budget.spent_usd:.5f})")

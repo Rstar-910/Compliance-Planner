@@ -202,6 +202,11 @@ It is data, not prompt text, so adding an amending document is a data change onl
   - After the call, the actual cost is committed. Timed-out or cancelled calls are charged the reservation, because the provider may still bill them.
 - **Under parallel load:** totals stay exact because all accounting goes through that one lock.
 - **Errors:** every error has the body `{"error": {"type", "message"}}`.
+- **Response headers:** every `/v1/plan` response, success or error, carries:
+  - `X-Request-ID`: yours if you send a safe one (up to 64 of `A-Z a-z 0-9 . _ -`), otherwise a new one;
+  - `X-Cost-USD`, `X-Input-Tokens` and `X-Output-Tokens`: what the request spent, including retries, fallbacks and calls cut off by a timeout.
+
+  A failed request can still have spent money, and these headers let you account for it. The load test checks that they add up exactly to the server's total.
 
   | HTTP | Error type | When |
   |---|---|---|
@@ -230,7 +235,7 @@ with PlannerClient("http://localhost:8000") as c:
 The client provides:
 - **Typed models:** `PlanResponse`, `PlanStep`, `Citation`, and the rest.
 - **Sync and async clients.**
-- **Typed errors:** `InvalidRequestError`, `BudgetExceededError`, `RateLimitedError`, `TimeoutError`, `ServerError`, `ConnectionError`. All are subclasses of `PlannerError`.
+- **Typed errors:** `InvalidRequestError`, `BudgetExceededError`, `RateLimitedError`, `TimeoutError`, `ServerError`, `ConnectionError`. All are subclasses of `PlannerError`, and each carries `request_id` and `cost_usd` from the response headers. `plan()` sends one `X-Request-ID` on every retry, so server logs tie the attempts together; `PlanResponse.request_id` holds it on success.
 - **Retries:** on 429, 502, 503 and connection errors, with backoff that honours `Retry-After`.
 
 ## Tests

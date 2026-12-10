@@ -246,3 +246,21 @@ async def test_pipeline_turns_superseded_only_items_into_open_questions(index, m
     q = [o for o in out["open_questions"] if "Register the algo" in o["question"]]
     assert q and "superseded document 10 (replaced by 11)" in q[0]["why_unclear"]
     assert "superseded_only" not in out["usage"]["verification"]
+
+
+async def test_plan_responses_carry_request_id_and_cost_headers(index, models_yaml, tmp_path):
+    import httpx as _httpx
+    from app.api import create_app
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM())
+    app = create_app(rt)
+    async with app.router.lifespan_context(app):
+        async with _httpx.AsyncClient(transport=_httpx.ASGITransport(app=app), base_url="http://t") as c:
+            ok = await c.post("/v1/plan", json={"scenario": SCENARIO}, headers={"X-Request-ID": "req-42"})
+            bad = await c.post("/v1/plan", json={"scenario": "short"})
+            cap = await c.post("/v1/plan", json={"scenario": SCENARIO, "max_cost_usd": 1e-9},
+                               headers={"X-Request-ID": "bad id with spaces"})
+    assert ok.status_code == 200 and ok.headers["x-request-id"] == "req-42"
+    assert float(ok.headers["x-cost-usd"]) == pytest.approx(ok.json()["usage"]["cost_usd"], abs=1e-6)
+    assert int(ok.headers["x-input-tokens"]) == ok.json()["usage"]["input_tokens"] > 0
+    assert bad.status_code == 422 and bad.headers["x-cost-usd"] == "0.000000" and bad.headers["x-request-id"]
+    assert cap.status_code == 402 and cap.headers["x-request-id"] != "bad id with spaces"

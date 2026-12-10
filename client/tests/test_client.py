@@ -129,3 +129,19 @@ async def test_async_retry_and_budget_error():
     async with async_client(s2) as c:
         with pytest.raises(BudgetExceededError):
             await c.plan(SCEN)
+
+
+def test_request_id_is_stable_across_retries_and_errors_carry_cost():
+    s = Script(err(429, "rate_limited", {"Retry-After": "0", "X-Request-ID": "abc", "X-Cost-USD": "0.000000"}),
+               err(402, "budget_exceeded", {"X-Request-ID": "abc", "X-Cost-USD": "0.012300"}))
+    with sync_client(s) as c, pytest.raises(BudgetExceededError) as e:
+        c.plan(SCEN, request_id="abc")
+    assert [r.headers["x-request-id"] for r in s.requests] == ["abc", "abc"]
+    assert e.value.request_id == "abc" and e.value.cost_usd == pytest.approx(0.0123)
+
+
+def test_success_exposes_request_id_and_generates_one():
+    s = Script(httpx.Response(200, json=OK, headers={"X-Request-ID": "srv1"}))
+    with sync_client(s) as c:
+        r = c.plan(SCEN)
+    assert r.request_id == "srv1" and len(s.requests[0].headers["x-request-id"]) == 16
