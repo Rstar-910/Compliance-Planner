@@ -240,9 +240,11 @@ async def test_more_load_than_capacity_gets_429_not_5xx(index, tmp_path):
 
 
 async def test_waiting_for_budget_ends_in_402_before_the_request_times_out(index, tmp_path):
-    # One request's slow draft holds a worst-case reservation (~$0.012) of a $0.014 budget for 2.5 s.
-    # The other request has the money "on paper" once that settles, so it waits - but not past its
-    # deadline: it must get a clean 402 a little before the 3 s timeout, never a 504.
+    # One request's slow draft holds a worst-case reservation (~$0.013 at this price: ~9k estimated input
+    # tokens + 4,000 output) of an $0.018 budget for 2.5 s. The other request has the money "on paper"
+    # (budget - spent >= its draft's worst case), so it waits - but not past its deadline: it must get a clean
+    # 402 a little before the 3 s timeout, never a 504. If prompts grow, re-size the budget: it must exceed
+    # one draft's worst case + both understand calls, and stay below two drafts' worst cases.
     class SlowDraft(Provider):
         async def __call__(self, http, cfg, req):
             if "Excerpts:" in req.messages[-1]["content"] and not getattr(self, "slowed", False):
@@ -250,7 +252,7 @@ async def test_waiting_for_budget_ends_in_402_before_the_request_times_out(index
                 await asyncio.sleep(2.5)
             return await super().__call__(http, cfg, req)
     provider = SlowDraft(latency=0.0)
-    app, rt = make_app(index, tmp_path, provider, [("a", 1000, 10**8, 1.0, 30)], total=0.014, request_timeout=3.0)
+    app, rt = make_app(index, tmp_path, provider, [("a", 1000, 10**8, 1.0, 30)], total=0.018, request_timeout=3.0)
     t0, took = time.monotonic(), {}
 
     async def timed(c, i):
@@ -263,6 +265,6 @@ async def test_waiting_for_budget_ends_in_402_before_the_request_times_out(index
     st = statuses(responses)
     assert st == {"200": 1, "402": 1}, st
     assert 1.7 < took[402] < 2.4          # waited, then gave up 1 s before the 3 s deadline
-    assert rt.ledger.snapshot()["spent_usd"] <= 0.014
+    assert rt.ledger.snapshot()["spent_usd"] <= 0.018
     RESULTS["budget_wait_deadline"] = {"statuses": st, "seconds_to_402": round(took[402], 2),
                                        **totals_match(rt, responses)}
