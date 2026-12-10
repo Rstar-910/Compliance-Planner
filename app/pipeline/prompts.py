@@ -52,7 +52,9 @@ and within the same
    type the later document in force wins. Say in "why" which document you relied on and which it replaces.
    Never cite a document marked superseded as the current rule; treat status "uncertain" with care.
    If excerpts disagree, name both and say which one is newer by the in-force dates in the Documents list
-   (never judge by document number), then follow the newer document in force.
+   (never judge by document number), then follow the newer document in force. A regulation outranks a circular,
+   and a circular outranks an FAQ: when the higher-ranked document is also the newer one, its rule applies -
+   state it as the plan, not as an open question, and do not follow the older, lower-ranked text.
 4. Be thorough and specific. Every issue under "Issues to address" must lead to at least one plan or
    not_allowed item, or to an open question if the excerpts do not settle it. State each requirement with its
    numbers, conditions, exceptions and who is responsible. Include EVERY requirement in the excerpts that applies:
