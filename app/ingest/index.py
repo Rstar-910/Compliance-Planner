@@ -172,6 +172,14 @@ class Index:
     def dense_scores(self, qvec: np.ndarray) -> np.ndarray:
         return self.emb @ qvec
 
+    def doc_pages(self, doc: str) -> list[tuple[int, str]]:
+        """(page, text) of every page of one document, in page order."""
+        if not hasattr(self, "_by_doc"):
+            self._by_doc: dict[str, list[tuple[int, str]]] = {}
+            for (d, p), text in sorted(self.pages.items()):
+                self._by_doc.setdefault(d, []).append((p, text))
+        return self._by_doc.get(doc, [])
+
     def doc_meta(self, doc: str) -> dict:
         return self.registry.get(doc, {"file": doc, "status": "current", "amended_by": []})
 

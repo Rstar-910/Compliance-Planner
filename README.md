@@ -152,6 +152,8 @@ scenario ─► understand (LLM: actors, issues, 4-6 search queries)
          ─► draft (LLM: plan / not_allowed / open_questions citing excerpt ids + verbatim quotes)
          ─► verify (deterministic: every quote must be on the cited page, snapped to source text,
                     document & page come from the chunk, never from the model;
+                    a citation to a superseded doc moves to the same wording in its replacement,
+                    or is dropped; an item left only on superseded text becomes an open question;
                     optional LLM check that quotes support claims - the optimizer may "skip" it)
 ```
 

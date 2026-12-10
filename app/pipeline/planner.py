@@ -89,7 +89,8 @@ class Planner:
         t0 = time.perf_counter()
         sel = selection or self.selection
         models_used: list[dict] = []
-        stats = {"citations": 0, "bad_quotes": 0, "relabelled": 0, "dropped_items": 0, "llm_unsupported": 0}
+        stats = {"citations": 0, "bad_quotes": 0, "relabelled": 0, "dropped_items": 0, "llm_unsupported": 0,
+                 "superseded_redirected": 0, "superseded_dropped": 0}
 
         # 1. understand
         try:
@@ -115,8 +116,15 @@ class Planner:
 
         # 4a. deterministic citation check
         page_text = lambda d, p: self.index.pages.get((d, p), "")
-        plan_items = check_citations(plan_items, labels, page_text, stats)
-        na_items = check_citations(na_items, labels, page_text, stats)
+        plan_items = check_citations(plan_items, labels, page_text, stats, self.index.doc_pages)
+        na_items = check_citations(na_items, labels, page_text, stats, self.index.doc_pages)
+        # Items supported only by a superseded document: the point may still matter, but we cannot
+        # cite it as current, so it becomes an open question that says so.
+        for item, sources in stats.pop("superseded_only", []):
+            old = ", ".join(f"{d.split('_')[0]} (replaced by {(rb or '?').split('_')[0]})" for d, rb in sources)
+            open_q.append({"question": f"Does this still apply: {item.get('step') or item.get('what')}?",
+                           "why_unclear": f"Only found in superseded document {old}; "
+                                          "the document in force does not repeat it in the retrieved excerpts."})
 
         # 4b. LLM support check (optional step)
         verify_status = "skipped"

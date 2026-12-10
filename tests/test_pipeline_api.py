@@ -225,3 +225,24 @@ async def test_ui_routes(index, models_yaml, tmp_path):
             assert len(rep["documents"]) == 16
             pdf = await c.get("/documents/01_SEBI_2025-02-04_Retail-Algo-Framework.pdf")
             assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+
+
+async def test_pipeline_turns_superseded_only_items_into_open_questions(index, models_yaml, tmp_path, monkeypatch):
+    import app.pipeline.planner as planner_mod
+    real = planner_mod.check_citations
+
+    def fake_check(items, labels, page_text, stats, doc_pages=None):
+        kept = real(items, labels, page_text, stats, doc_pages)
+        if kept and "step" in kept[0]:          # pretend the first plan item cited only doc 10
+            stats.setdefault("superseded_only", []).append(
+                (kept.pop(0), [("10_NSE_2025-04-29_Trading-Software-Circular.pdf",
+                                "11_NSE_2026-04-30_Trading-Software-Circular.pdf")]))
+        return kept
+
+    monkeypatch.setattr(planner_mod, "check_citations", fake_check)
+    rt = runtime(index, models_yaml, tmp_path, FakeLLM())
+    out = await rt.planner.plan(SCENARIO, RequestBudget(cap_usd=1.0))
+    assert "Register the algo with the exchange" not in [p["step"] for p in out["plan"]]
+    q = [o for o in out["open_questions"] if "Register the algo" in o["question"]]
+    assert q and "superseded document 10 (replaced by 11)" in q[0]["why_unclear"]
+    assert "superseded_only" not in out["usage"]["verification"]

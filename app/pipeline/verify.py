@@ -5,6 +5,11 @@ numbers: those come from the chunk. The quote must actually appear on the cited 
 tolerates PDF whitespace/hyphenation noise). Matching quotes are replaced with the exact source text;
 quotes that cannot be found are dropped, and an item left without any valid citation is removed.
 Citations to blank pages (fewer than MIN_PAGE_WORDS words of content) are never accepted.
+
+Superseded documents are never cited as current: a citation to one is moved to the same wording in
+the document that replaced it (doc 10 -> doc 11 kept most clauses, renumbered), or dropped. An item
+left with no citation that way goes to stats["superseded_only"], so the planner can turn it into an
+open question instead of silently losing it.
 """
 from __future__ import annotations
 
@@ -58,19 +63,33 @@ def parse_label(label: str) -> list[str]:
     return re.findall(r"C\d+", label or "")
 
 
-def check_citations(items: list[dict], labels: dict, page_text, stats: dict) -> list[dict]:
+def check_citations(items: list[dict], labels: dict, page_text, stats: dict, doc_pages=None) -> list[dict]:
     """Validate the citations of plan / not_allowed items in place.
 
-    labels: "C3" -> Retrieved; page_text(doc, page) -> full page text.
+    labels: "C3" -> Retrieved; page_text(doc, page) -> full page text;
+    doc_pages(doc) -> [(page, text), ...] of a whole document (to find a quote in a replacing document).
     Returns the items that still have at least one valid citation; each citation becomes
     {"document", "page", "quote"} with the quote snapped to the source text.
     """
     def blank(r) -> bool:   # never cite a blank page (e.g. from an index built before the page rule)
         return content_words(page_text(r.chunk.document, r.chunk.page), r.chunk.page) < MIN_PAGE_WORDS
 
+    def redirect(r, quote: str):
+        """Same wording in the replacing document -> (document, page, span), else None."""
+        if not (doc_pages and r.replaced_by):
+            return None
+        for page, text in doc_pages(r.replaced_by):
+            if content_words(text, page) < MIN_PAGE_WORDS:
+                continue
+            span = find_quote(quote, text)
+            if span:
+                return r.replaced_by, page, span
+        return None
+
     kept = []
     for item in items:
         valid = []
+        superseded_from = set()
         for cit in item.get("citations") or []:
             stats["citations"] += 1
             quote = (cit.get("quote") or "").strip().strip('"').strip("“”")
@@ -98,11 +117,21 @@ def check_citations(items: list[dict], labels: dict, page_text, stats: dict) -> 
                 continue
             r, span = found
             c = {"document": r.chunk.document, "page": r.chunk.page, "quote": span}
+            if getattr(r, "status", "") == "superseded":
+                moved = redirect(r, span)
+                if moved is None:
+                    stats["superseded_dropped"] = stats.get("superseded_dropped", 0) + 1
+                    superseded_from.add((r.chunk.document, r.replaced_by))
+                    continue
+                c = {"document": moved[0], "page": moved[1], "quote": moved[2]}
+                stats["superseded_redirected"] = stats.get("superseded_redirected", 0) + 1
             if c not in valid:
                 valid.append(c)
         if valid:
             item["citations"] = valid
             kept.append(item)
+        elif superseded_from:
+            stats.setdefault("superseded_only", []).append((item, sorted(superseded_from)))
         else:
             stats["dropped_items"] += 1
             stats.setdefault("dropped", []).append(item.get("step") or item.get("what"))

@@ -143,3 +143,41 @@ def test_chunk_record_has_guide_fields():
     assert c.to_dict() == {"chunk_id": "05#p11#10.8", "document": "05_x.pdf", "page": 11, "clause": "10.8",
                            "issuer": "NSE", "doc_type": "nse_circular", "date": "2025-07-22",
                            "status": "amended_in_part", "text": c.text, "extraction": "ocr"}
+
+
+# ---------------------------------------------------------------- superseded citations
+RULE = "Algo orders with order type as Market Order are not permitted for retail clients. " * 3
+
+
+def _sup(doc, page, text, status="current", replaced_by=None):
+    return SimpleNamespace(chunk=SimpleNamespace(document=doc, page=page, text=text), status=status,
+                           replaced_by=replaced_by)
+
+
+def _check(items, labels, docs):
+    pages = {(d, p): t for d, ps in docs.items() for p, t in ps}
+    stats = {"citations": 0, "bad_quotes": 0, "relabelled": 0, "dropped_items": 0}
+    kept = check_citations(items, labels, lambda d, p: pages.get((d, p), ""), stats, lambda d: docs.get(d, []))
+    return kept, stats
+
+
+def test_superseded_citation_moves_to_the_replacing_document():
+    labels = {"C1": _sup("10.pdf", 40, RULE, "superseded", "11.pdf")}
+    docs = {"10.pdf": [(40, RULE)], "11.pdf": [(1, "Cover page " * 30), (55, "8.1.12. " + RULE)]}
+    items = [{"what": "Market orders", "citations": [{"chunk": "C1", "quote": "Market Order are not permitted"}]}]
+    kept, stats = _check(items, labels, docs)
+    assert kept[0]["citations"] == [{"document": "11.pdf", "page": 55, "quote": "Market Order are not permitted"}]
+    assert stats["superseded_redirected"] == 1
+
+
+def test_item_only_in_a_superseded_document_is_reported_not_cited():
+    old_rule = "Members shall obtain prior written permission for every CTCL terminal they install. " * 3
+    labels = {"C1": _sup("10.pdf", 6, old_rule, "superseded", "11.pdf"), "C2": _sup("11.pdf", 55, RULE)}
+    docs = {"10.pdf": [(6, old_rule)], "11.pdf": [(55, RULE)]}
+    items = [{"step": "Get CTCL permission", "citations": [{"chunk": "C1", "quote": "obtain prior written permission"}]},
+             {"step": "No market orders", "citations": [{"chunk": "C2", "quote": "Market Order are not permitted"}]}]
+    kept, stats = _check(items, labels, docs)
+    assert [i["step"] for i in kept] == ["No market orders"]
+    [(item, sources)] = stats["superseded_only"]
+    assert item["step"] == "Get CTCL permission" and sources == [("10.pdf", "11.pdf")]
+    assert stats["superseded_dropped"] == 1
