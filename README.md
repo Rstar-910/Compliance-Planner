@@ -166,17 +166,29 @@ two judge models and reports per-point agreement.
 
 ```
 scenario ─► understand (LLM: actors, issues, 4-6 search queries)
-         ─► retrieve (BM25 + local embeddings, RRF fusion, superseded docs down-weighted,
-                      the in-force counterpart of any superseded chunk pulled in)
-         ─► draft (LLM: plan / not_allowed / open_questions citing excerpt ids + verbatim quotes)
+         ─► retrieve (BM25 + local embeddings, RRF fusion, one chunk per page, 28 excerpts; superseded
+                      docs down-weighted and their in-force counterpart pulled in)
+         ─► draft (LLM: plan / not_allowed / open_questions citing excerpt ids + verbatim quotes.
+                   Documents are listed newest in force first, with dates and replaces/amends links.
+                   A draft with <= 2 items for >= 3 issues gets one "expand" retry; statements that
+                   the documents do not cover something are moved to open questions)
          ─► verify (deterministic: every quote must be on the cited page, snapped to source text,
                     document & page come from the chunk, never from the model;
                     a citation to a superseded doc moves to the same wording in its replacement,
                     or is dropped; an item left only on superseded text becomes an open question;
-                    optional LLM check that quotes support claims - the optimizer may "skip" it;
-                    it sees full quotes, and only then are quotes over 25 words cut to the window
+                    optional LLM check that quotes support claims - the optimizer may "skip" it.
+                    Short quotes (<= 15 words) are shown with the source text around them, so a heading
+                    is judged by the rule under it; a rejected claim becomes a "Not confirmed" open
+                    question instead of disappearing. Quotes over 25 words are then cut to the window
                     that best matches the claim, still verbatim)
 ```
+
+**What was measured while building this** (dev split, GPT-OSS-120B judge, stricter scoring):
+- Phase 5 changes took dev quality from **0.737 to 0.788** (accuracy 0.636 → 0.708, citation recall 0.834 → 0.918).
+- Things tried and **not** kept, with the reason:
+  - local rerankers (MiniLM, Jina-turbo): no consistent recall gain at any excerpt count, and +4–8 s per request on CPU;
+  - the drafter's hidden reasoning ("thinking"): fixed one precedence error but wrote shorter, less complete answers;
+  - re-weighting keyword vs embedding search: noise or worse.
 
 **Document preparation** (`ingest`, run at image build):
 - PDFs are extracted page by page.
