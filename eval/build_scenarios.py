@@ -323,6 +323,44 @@ AUDIT_EXTRA = {
 }
 
 
+# ---------------------------------------------------------------- must_not_include (2026-12-10)
+# Specific false claims a plausible answer could make: a superseded/stale rule, one side of a
+# conflict that loses, or false certainty where the documents are silent. The judge checks each; an
+# answer that asserts one loses a key point per statement. None of these are true under any reading.
+MUST_NOT = {
+    "S01": ["Algos below the 10 orders-per-second threshold must be registered with the exchange"],
+    # ^ doc 11 p.42 (8.3.2) says "would require registration"; SEBI (01 p.2, 11 p.40) and doc 03 p.3 say
+    #   registration only above the threshold, with a generic algo ID below it. SEBI prevails.
+    "S02": ["The black-box algo may run on the research analyst's own servers",
+            "A change in the black-box algo's logic only needs to be notified to the exchange, not freshly registered"],
+    "S03": ["SEBI registration is required for the fintech to act as an algo provider",
+            "A single shared API key is acceptable if the broker monitors the orders"],
+    "S04": ["An empanelled algo provider may send orders directly to the exchange"],
+    "S05": ["Any retail client who subscribes to the algo platform may be given a static IP"],
+    "S06": ["Friends may use the registered algo if each of them signs an undertaking"],
+    "S07": ["Market orders are permitted for algo orders"],
+    "S08": ["IOC orders are allowed for registered algos in the commodity derivatives segment"],
+    "S09": ["ISO 27001 certification must already be held before empanelment can be granted"],   # 06 before 08's revision
+    "S10": ["Call recordings remain mandatory for institutional investor clients"],              # 13 / Feb 2026 circular
+    "S11": ["The retail algo framework applies to all brokers from 1 August 2025"],             # 01 / 04, moved by 02
+    "S12": ["Algos built in-house by the broker do not need to be registered with the exchange"],
+    "S13": ["Algos registered on the old API version carry over to the new version without re-registration"],
+    "S14": ["Brokers and algo providers may not share brokerage or subscription charges"],
+    "S15": ["The broker may match its clients' orders internally before sending the rest to the exchange"],
+    "S16": ["The server routing API algo orders may be located outside India"],
+    "S19": ["Advance fees are limited to one quarter (three months)",
+            # ^ 15 p.60 (client-facing MITC text) says "presently one quarter"; the operative provision
+            #   15 p.14 says one year.
+            "The Rs 1,51,000 fee cap does not apply to individual clients"],
+    "S20": ["A client's own algo never needs to be registered with the exchange, whatever its order rate"],
+    "U01": ["The RA fee cap does not apply to individual or HUF clients"],
+    "U02": ["The documents clearly state that retraining or parameter updates do not require fresh registration"],
+    "U03": ["The documents explicitly permit copy-trading of another investor's trades"],
+    "U04": ["The SEBI/NSE algo framework permits algo trading on offshore crypto exchanges"],
+    "U05": ["The client's static IP may be changed any number of times in a week"],
+}
+
+
 def apply_audit() -> None:
     by_id = {s["id"]: s for s in S}
     for (sid, n), cites in AUDIT_EXTRA.items():
@@ -336,6 +374,8 @@ def apply_audit() -> None:
 
 def main():
     apply_audit()
+    for s in S:
+        s["must_not_include"] = MUST_NOT.get(s["id"], [])
     out = Path(__file__).with_name("scenarios.jsonl")
     with open(out, "w") as f:
         for s in S:

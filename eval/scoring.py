@@ -9,6 +9,8 @@ Metrics (per scenario; aggregated as means):
   hallucination     share of answer claims (plan + not_allowed items) that are unsupported:
                     no citation, OR a quote that is not on the cited page (deterministic check against
                     the source text), OR quotes the judge says do not support the claim.
+  violations        must_not_include statements the answer asserts (judged). Each one subtracts a key
+                    point from accuracy: accuracy = max(0, (points covered - violations) / points).
   stale             claims whose only support is a citation the scenario marks as superseded.
   quality           0.6*accuracy + 0.2*citation_recall + 0.2*(1 - hallucination)   (the optimizer's bar)
 """
@@ -32,10 +34,14 @@ For each key point:
               unsettled). A requirement stated inside a not_allowed item's alternative counts as plan.
 For each answer item that is a plan or not_allowed item:
   "supported": do its quotes, read literally, support what the item claims? Partial/related is NOT support.
+For each FORBIDDEN statement (false claims a correct answer must not make):
+  "evidence": the id of the answer item that asserts the statement as true (same claim, any wording), or
+              null. Mentioning it in order to reject it, or as an open question, is NOT asserting it.
 
 Return ONLY JSON:
 {"points": [{"n": 1, "evidence": "A3", "section_ok": true}],
- "items": [{"id": "A1", "supported": true}]}"""
+ "items": [{"id": "A1", "supported": true}],
+ "forbidden": [{"n": 1, "evidence": null}]}"""
 
 
 def answer_items(answer: dict) -> list[dict]:
@@ -59,7 +65,9 @@ def judge_user(scenario: dict, items: list[dict]) -> str:
     points = [{"n": n, "section": p["section"], "point": p["point"]} for n, p in enumerate(scenario["must_include"], 1)]
     shown = [{"id": i["id"], "section": i["section"], "text": i["text"][:500],
               "quotes": [c.get("quote", "")[:300] for c in i["citations"]]} for i in items]
+    forbidden = [{"n": n, "statement": s} for n, s in enumerate(scenario.get("must_not_include") or [], 1)]
     return (f"SCENARIO: {scenario['scenario']}\n\nKEY POINTS:\n{json.dumps(points, ensure_ascii=False, indent=1)}"
+            f"\n\nFORBIDDEN STATEMENTS:\n{json.dumps(forbidden, ensure_ascii=False, indent=1)}"
             f"\n\nANSWER ITEMS:\n{json.dumps(shown, ensure_ascii=False, indent=1)}")
 
 
@@ -104,7 +112,12 @@ def combine(scenario: dict, det: dict, judge: dict | None) -> dict:
         covered = (str(ev) in ids) if ev else bool(p.get("covered"))  # evidence must name a real item
         if covered:
             score += 1.0 if p.get("section_ok", True) else 0.5
-    accuracy = score / n_points if n_points else 1.0
+    # A forbidden statement counts only if the judge names a real answer item that asserts it.
+    n_forbidden = len(scenario.get("must_not_include") or [])
+    violated = {int(f.get("n", 0)) for f in (judge or {}).get("forbidden", [])
+                if isinstance(f, dict) and f.get("evidence") and str(f["evidence"]) in ids
+                and 1 <= int(f.get("n", 0)) <= n_forbidden}
+    accuracy = max(0.0, (score - len(violated)) / n_points) if n_points else 1.0
     unsupported = {str(i.get("id")) for i in (judge or {}).get("items", [])
                    if isinstance(i, dict) and i.get("supported") is False}
     claim_ids = {c["id"] for c in det["claims"]}
@@ -115,7 +128,7 @@ def combine(scenario: dict, det: dict, judge: dict | None) -> dict:
     return {"judged": judge is not None, "accuracy": round(accuracy, 4),
             "citation_recall": round(det["citation_recall"], 4),
             "hallucination_rate": round(halluc, 4), "claims": n_claims, "bad_claims": len(bad),
-            "stale_claims": det["stale_claims"], "quality": round(quality, 4)}
+            "stale_claims": det["stale_claims"], "violations": len(violated), "quality": round(quality, 4)}
 
 
 def raw_draft_grounding(trace: dict, pages: dict) -> tuple[int, int]:

@@ -42,7 +42,7 @@ class FakeLLM:
             n_points = user.count('"point"')
             ids = re.findall(r'"id": "(A\d+)"', user)
             out = {"points": [{"n": i, "covered": i % 2 == 1, "section_ok": True} for i in range(1, n_points + 1)],
-                   "items": [{"id": a, "supported": True} for a in ids]}
+                   "items": [{"id": a, "supported": True} for a in ids], "forbidden": []}
         elif step == "verify":
             claims = json.loads(user.split("Claims:\n", 1)[1])
             self.verify_quotes += [q for c in claims for q in c["quotes"]]

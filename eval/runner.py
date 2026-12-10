@@ -44,6 +44,7 @@ class ScenarioResult:
     claims: int = 0
     bad_claims: int = 0
     stale_claims: int = 0
+    violations: int = 0            # must_not_include statements the answer asserted
     raw_claims: int = 0
     raw_ungrounded: int = 0
     cost_usd: float = 0.0          # nominal cost (what the call would cost without the cache)
@@ -72,7 +73,9 @@ class EvalSummary:
     p95_latency_ms: float
     judge_cost_usd: float
     judges: dict                   # judge model -> number of answers it graded
-    results: list[ScenarioResult]
+    violations: int = 0            # must_not_include statements asserted, over all answers
+    violation_rate: float = 0.0    # share of graded answers that asserted at least one
+    results: list[ScenarioResult] = field(default_factory=list)
 
     def row(self) -> dict:
         return {k: (round(v, 6) if isinstance(v, float) else v) for k, v in self.__dict__.items() if k != "results"}
@@ -177,7 +180,8 @@ async def run_one(rt: Runtime, scenario: dict, selection: dict[str, StepSelectio
         scenario["id"], True, judged=scores["judged"], accuracy=scores["accuracy"],
         citation_recall=scores["citation_recall"],
         hallucination_rate=scores["hallucination_rate"], quality=scores["quality"], claims=scores["claims"],
-        bad_claims=scores["bad_claims"], stale_claims=scores["stale_claims"], raw_claims=raw_total,
+        bad_claims=scores["bad_claims"], stale_claims=scores["stale_claims"], violations=scores["violations"],
+        raw_claims=raw_total,
         raw_ungrounded=raw_bad, cost_usd=trace.get("nominal_cost_usd", answer["usage"]["cost_usd"]),
         judge_cost_usd=judge_cost, latency_ms=trace.get("nominal_latency_ms", answer["usage"]["latency_ms"]),
         models=",".join(f"{m['step']}={m['model']}" for m in answer["usage"]["models"]),
@@ -231,6 +235,8 @@ def summarize(results: list[ScenarioResult]) -> EvalSummary:
         p95_latency_ms=_pct([r.latency_ms for r in ok], 0.95),
         judge_cost_usd=sum(r.judge_cost_usd for r in results),
         judges=dict(Counter(r.judge_model for r in ok if r.judge_model)),
+        violations=sum(r.violations for r in ok),
+        violation_rate=(sum(1 for r in graded if r.ok and r.violations) / ng) if ng else 0.0,
         results=results,
     )
 
@@ -238,7 +244,7 @@ def summarize(results: list[ScenarioResult]) -> EvalSummary:
 def write_results_csv(path: Path, summary: EvalSummary) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     cols = ["id", "ok", "error", "judged", "quality", "accuracy", "citation_recall", "hallucination_rate", "claims",
-            "bad_claims", "stale_claims", "raw_claims", "raw_ungrounded", "cost_usd", "judge_cost_usd",
+            "bad_claims", "stale_claims", "violations", "raw_claims", "raw_ungrounded", "cost_usd", "judge_cost_usd",
             "latency_ms", "models", "judge_model"]
     with open(path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols)
