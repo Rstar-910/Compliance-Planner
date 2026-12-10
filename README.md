@@ -119,7 +119,7 @@ The eval set is [eval/scenarios.jsonl](eval/scenarios.jsonl), generated from [ev
 
 Each scenario (one line in `eval/scenarios.jsonl`) has:
 - `id`, `scenario`, `category`, `split`;
-- `must_include`: key points, the section each belongs in, and acceptable gold citations (document + page);
+- `must_include`: key points, the section each belongs in, and acceptable gold citations (document + page). Each key point is a single requirement (119 in all): points that combined separate requirements were split (`SPLITS` in `build_scenarios.py`), so a point is clearly covered or not;
 - `must_not_include`: specific false statements a correct answer must not make (31 scenarios have them);
 - `stale`: citations that would be wrong to rely on as the current rule.
 
@@ -133,13 +133,19 @@ How each metric is measured, in [eval/scoring.py](eval/scoring.py):
 
 | Metric | How |
 |---|---|
-| accuracy | An LLM judge marks each gold key point covered or not, naming the answer item that covers it. It scores 1 in the right section, 0.5 in the wrong one. Each `must_not_include` statement the answer asserts (the judge must name the item) subtracts one point: accuracy = max(0, (covered − violations) / points). The figure is the mean over scenarios, and a failed answer counts 0. |
+| accuracy | An LLM judge marks each gold key point covered or not, naming the answer item that covers it, and says whether that item states the point completely. It scores 1 only when the item states every part of the point (numbers, conditions, parties), 0.5 when it states only part, and half that again if it is in the wrong section. Each `must_not_include` statement the answer asserts (the judge must name the item) subtracts one point: accuracy = max(0, (covered − violations) / points). The figure is the mean over scenarios, and a failed answer counts 0. |
 | violations | The number of `must_not_include` statements asserted, and the share of answers with at least one. |
 | citation recall | Deterministic: the share of gold points where the answer cites an acceptable document at the gold page (±1). |
 | hallucination rate | The share of plan and not-allowed claims that are unsupported. A claim is unsupported if it has no citation, if its quote isn't on the cited page (checked against the source text), or if the judge says the quotes don't support it. The rate is reported for the final answer and for the raw draft before verification. |
 | cost per answer | The sum over the answer's model calls of tokens × configured price. Under the cache it's nominal cost, meaning what the calls would have cost. |
 | latency p50/p95 | Wall time per answer. Under the cache, the original latency of cached calls is added back. |
 | quality | 0.6·accuracy + 0.2·citation recall + 0.2·(1 − hallucination rate). The optimizer's `--min-quality` bar applies to this. Accuracy carries most of the weight because covering the right rules is the point. Citation recall rewards citing the right page, and the hallucination term punishes unsupported claims. |
+
+**Judge spot-check** (`python -m eval.handcheck`). 40 key points from the baseline run were drawn at random and graded by hand (by Claude, reading each answer against the key); 10 of those were also graded by the user.
+- First judging (one point per bundled requirement, no "complete" verdict): the judge matched Claude on 90% of the 40, but was more lenient in every disagreement. On the 10, the user was much stricter about completeness: mean 0.50, against 0.90 for the judge and 0.75 for Claude.
+- After splitting bundled points and adding the "complete" verdict (8 of the 40 and 3 of the 10 were split points, so they are left out of this comparison): on the user's 7 remaining points the judge's exact agreement rose from 43% to 71% and its mean fell from 0.86 to 0.71 (user: 0.50). The judge is still more lenient than the user. On Claude's 32 remaining points the judge's mean is now 0.64 against Claude's 0.66.
+- The stricter judging lowered the baseline from quality 0.794 / accuracy 0.728 to 0.743 / 0.646 on the same answers.
+- Re-judging the same answers is not perfectly repeatable: the hallucination rate moved from 1.8% to 2.6% because some "supported" verdicts changed, and in S08 the judge missed a limit-order alternative it had credited before.
 
 **Judge.** One fixed judge grades every answer: GPT-OSS-120B on Groq (`judge:` in `config/pipeline.yaml`). An answer drafted by the judge's own model family goes to the alternate judge, so no model grades its own family. If the judge keeps failing, a scenario is reported as unjudged and left out of the means; it never falls back silently to another judge.
 
