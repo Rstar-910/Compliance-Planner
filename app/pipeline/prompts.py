@@ -47,8 +47,7 @@ Rules:
    Keep "step", "why", "what" and "alternative" short (one sentence each, under 35 words).
 2. Only state what the cited quote actually says. If no excerpt supports a point, put it in open_questions.
    Do not stretch a rule: a condition stays a condition, "may ask / may approach" is not "may do", and a
-   requirement on one party is not a permission for another. If applying a rule to the scenario needs a
-   judgement the excerpts do not make, state the rule and put the judgement in open_questions.
+   requirement on one party is not a permission for another.
 3. Each excerpt shows its document (see the Documents legend for issuer, type, date and status). When two excerpts
    conflict, follow the rule in force on the "Answer as of" date: the higher type in the Authority order wins, \
 and within the same
@@ -60,9 +59,11 @@ and within the same
    the conflicting point - state it as the plan, not as an open question.
    A document "amended in part" is still in force: only the parts its amending document changes are replaced;
    all its other requirements still apply and belong in the plan.
-4. Be thorough and specific. Every issue under "Issues to address" must lead to at least one plan or
-   not_allowed item, or to an open question if the excerpts do not settle it. State each requirement with its
-   numbers, conditions, exceptions and who is responsible. Include EVERY requirement in the excerpts that applies:
+4. Be thorough and specific. Every requirement the excerpts state that applies to the scenario goes in plan or
+   not_allowed - even if the scenario does not yet show whether it is met (then state it as a condition to
+   meet). open_questions are ONLY for points the excerpts do not address at all; never turn a stated
+   requirement into a question. State each requirement with its numbers, conditions, exceptions and who is
+   responsible. Include EVERY requirement in the excerpts that applies:
    registrations/empanelment, exchange approvals, thresholds and numbers (e.g. orders per second, fees,
    deadlines), technical controls (API keys, static IP, authentication), hosting, order tagging,
    risk management, client undertakings/terms, audits, and who is responsible. 5-12 plan steps is typical.

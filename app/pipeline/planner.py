@@ -86,14 +86,15 @@ class Planner:
 
     async def _expand_if_thin(self, draft: dict, analysis: dict, chain: list[str], system: str, user: str,
                               budget: RequestBudget, models_used: list) -> dict:
-        """One retry when a draft is too thin for the scenario: at most 2 plan/not_allowed items AND fewer
-        items + open questions than the issues the understand step found (baseline: S03 drafted 2 items
-        for 6 issues, and one verifier rejection then emptied the answer). Open questions count, so a
-        scenario the documents do not cover is not pushed to invent rules. Any failure keeps the draft."""
+        """One retry when a draft is too thin for the scenario: at most 2 plan/not_allowed items for 3 or more
+        issues found by the understand step. Drafts collapse at random (the same scenario gave 11 items in
+        one run and 1 in another, the rest turned into open questions), so open questions do not count as
+        coverage. The retry message allows open questions where the excerpts are silent, so a scenario the
+        documents do not cover is not pushed to invent rules. Any failure keeps the draft."""
         def n(key):
             return len([i for i in (draft.get(key) or []) if isinstance(i, dict)])
         items, n_issues = n("plan") + n("not_allowed"), len(analysis.get("issues") or [])
-        if items > 2 or items + n("open_questions") >= n_issues:
+        if items > 2 or n_issues < 3:
             return draft
         req = ChatRequest(messages=[{"role": "system", "content": system}, {"role": "user", "content": user},
                                     {"role": "assistant", "content": json.dumps(draft)[:6000]},

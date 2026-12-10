@@ -338,15 +338,17 @@ def test_document_legend_is_newest_first_with_dates_and_relations(index):
 class ThinDraftLLM(FakeLLM):
     """Understand finds 5 issues; the first draft has 1 item; an expand request gets the full draft."""
 
-    def __init__(self, open_questions=0):
+    def __init__(self, open_questions=0, n_issues=5):
         super().__init__()
         self.open_questions = open_questions
+        self.n_issues = n_issues
         self.expand_requests = 0
 
     async def __call__(self, http, cfg, req):
         system, last = req.messages[0]["content"], req.messages[-1]["content"]
         if "analyse business scenarios" in system:
-            return json.dumps({"issues": [f"issue {i}" for i in range(5)], "queries": ["static IP API key"]}), 50, 20
+            return json.dumps({"issues": [f"issue {i}" for i in range(self.n_issues)],
+                               "queries": ["static IP API key"]}), 50, 20
         if "Your answer has only" in last:
             self.expand_requests += 1
             return await super().__call__(http, cfg, req)              # the normal (fuller) fake draft
@@ -367,8 +369,12 @@ async def test_thin_draft_gets_one_expand_retry(index, models_yaml, tmp_path):
     assert len(out["plan"]) + len(out["not_allowed"]) > 1
 
 
-async def test_thin_draft_with_open_questions_covering_the_issues_is_left_alone(index, models_yaml, tmp_path):
-    fake = ThinDraftLLM(open_questions=4)                          # 1 item + 4 open questions >= 5 issues
+async def test_hedged_draft_is_expanded_but_small_scenarios_are_left_alone(index, models_yaml, tmp_path):
+    # a draft that turns requirements into open questions is still thin (seen: 0-1 items + 5 questions)
+    fake = ThinDraftLLM(open_questions=5)
+    await runtime(index, models_yaml, tmp_path, fake).planner.plan(SCENARIO, RequestBudget(cap_usd=1.0))
+    assert fake.expand_requests == 1
+    fake = ThinDraftLLM(n_issues=2)                                # a 2-issue scenario may have a 1-item answer
     await runtime(index, models_yaml, tmp_path, fake).planner.plan(SCENARIO, RequestBudget(cap_usd=1.0))
     assert fake.expand_requests == 0
 
