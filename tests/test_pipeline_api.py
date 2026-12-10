@@ -370,3 +370,10 @@ async def test_thin_draft_with_open_questions_covering_the_issues_is_left_alone(
     fake = ThinDraftLLM(open_questions=4)                          # 1 item + 4 open questions >= 5 issues
     await runtime(index, models_yaml, tmp_path, fake).planner.plan(SCENARIO, RequestBudget(cap_usd=1.0))
     assert fake.expand_requests == 0
+
+
+async def test_rejected_prohibition_is_reported_as_unconfirmed_prohibition(index, models_yaml, tmp_path):
+    out = await runtime(index, models_yaml, tmp_path, FakeLLM(verify_rejects={"N1"})).planner.plan(
+        SCENARIO, RequestBudget(cap_usd=1.0))
+    assert out["not_allowed"] == []
+    assert any(q["question"] == "Not confirmed that this is forbidden: Shared API key" for q in out["open_questions"])

@@ -165,7 +165,7 @@ class Planner:
                 # A rejected claim is kept as an open question, not deleted: a wrong rejection then
                 # costs little, and a right one still keeps the claim out of the plan.
                 for claim, reason in rejected:
-                    open_q.append({"question": f"Not confirmed by the cited text: {claim}",
+                    open_q.append({"question": claim,
                                    "why_unclear": f"The verification step found the cited text does not clearly "
                                                   f"support this ({reason or 'no reason given'})."})
             except BudgetExceeded:
@@ -236,7 +236,10 @@ class Planner:
             for n, it in enumerate(items, 1):
                 reason = it.get("why", "") or ("Forbidden; alternative: " + str(it.get("alternative", "")))
                 text = f"{it.get(key, '')}. {reason}"
-                texts[f"{prefix}{n}"] = str(it.get(key, "")) or text
+                # how a rejected claim is reported: say WHAT was not confirmed (a rejected prohibition must
+                # not read like a permission)
+                lead = "Not confirmed by the cited text" if prefix == "P" else "Not confirmed that this is forbidden"
+                texts[f"{prefix}{n}"] = f"{lead}: {it.get(key, '') or text}"
                 evidence = [{"quote": c["quote"],
                              "context": quote_context(c["quote"], self.index.pages.get((c["document"], c["page"]), ""),
                                                       ctx_chars)} for c in it["citations"]]
