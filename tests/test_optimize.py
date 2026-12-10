@@ -110,23 +110,41 @@ async def test_skips_candidates_that_would_exceed_daily_token_quota():
     assert all("mid" not in t.combo.values() for t in search.trials if t.status in ("passed", "promoted"))
 
 
-async def test_daily_quota_stop_is_resumable_not_a_failure():
+async def test_daily_quota_on_one_candidate_skips_it_and_the_search_continues():
+    # seen in a real run: one free-tier model hit its daily cap and the whole search used to stop
     class Quota(Exception):
         pass
 
     class QuotaEval(FakeEval):
         async def __call__(self, combo, subset):
-            if len(self.calls) >= 1:   # reference completes, then the quota runs out
+            if "small" in combo.values():
                 self.calls.append((dict(combo), len(subset)))
                 raise Quota("daily quota")
             return await super().__call__(combo, subset)
 
     fe = QuotaEval()
-    search = ModelSearch(MODELS, STEPS, {"verify"}, fe, spent=lambda: 0, budget_usd=100, min_quality=0.85,
+    search = ModelSearch(MODELS, STEPS, {"verify"}, fe, spent=lambda: fe.spent, budget_usd=100, min_quality=0.85,
                          stop_exceptions=(BudgetExceeded, Quota))
     res = await search.run(SCENARIOS)
-    assert res.interrupted == "quota_exhausted"
-    assert search.trials[-1].status == "quota_exhausted" and res.selected == {s: "big" for s in STEPS}
+    assert res.interrupted == ""                                          # not stopped
+    assert any(t.status == "skipped_quota" and "small" in t.combo.values() for t in search.trials)
+    tried_after = [t for t in search.trials if t.status in ("pruned", "promoted", "passed", "failed")]
+    assert tried_after and all("small" not in t.combo.values() for t in tried_after)
+    assert "small" not in res.selected.values()
+
+
+async def test_budget_running_out_still_stops_the_search():
+    class Broke(FakeEval):
+        async def __call__(self, combo, subset):
+            if len(self.calls) >= 1:   # reference completes, then the money runs out
+                self.calls.append((dict(combo), len(subset)))
+                raise BudgetExceeded("total", 1.0, 0.0)
+            return await super().__call__(combo, subset)
+
+    fe = Broke()
+    search = ModelSearch(MODELS, STEPS, {"verify"}, fe, spent=lambda: 0, budget_usd=100, min_quality=0.85)
+    res = await search.run(SCENARIOS)
+    assert res.interrupted == "budget_exhausted" and res.selected == {s: "big" for s in STEPS}
 
 
 def test_selected_yaml_round_trips_in_guide_format(tmp_path):

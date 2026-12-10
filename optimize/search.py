@@ -156,6 +156,7 @@ class ModelSearch:
         self.dev_size = dev_size
         self.profile = TokenProfile()
         self.trials: list[Trial] = []
+        self.out_of_quota: set[str] = set()   # candidate models whose provider daily quota ran out
 
     # ---------------------------------------------------------------- helpers
     def _price(self, m: str) -> float:
@@ -239,7 +240,10 @@ class ModelSearch:
                 pred = self.profile.predict(combo, self.models)
                 if pred < base_cost:
                     options.append((pred, m, combo))
-            for pred, _m, combo in sorted(options, key=lambda x: x[0]):
+            for pred, cand, combo in sorted(options, key=lambda x: x[0]):
+                if cand in self.out_of_quota:
+                    self._record(combo, "dev", "skipped_quota", predicted=pred, note=f"{cand}: daily quota used up")
+                    continue
                 # stage a: dev slice
                 q = self._quota_problem(combo, len(dev))
                 if q:
@@ -253,7 +257,13 @@ class ModelSearch:
                 try:
                     s_dev = await self.evaluate(combo, dev)
                 except self.stop_exceptions as e:
-                    return self._stopped(self._finish(result, current), combo, "dev", e, pred)
+                    if isinstance(e, BudgetExceeded):
+                        return self._stopped(self._finish(result, current), combo, "dev", e, pred)
+                    # One candidate's provider ran out of daily quota: skip that model, keep searching
+                    # the others (a free-tier cap on one model must not end the whole search).
+                    self.out_of_quota.add(cand)
+                    self._record(combo, "dev", "skipped_quota", predicted=pred, note=str(e)[:200])
+                    continue
                 if self._ucb(s_dev) < self.bar:
                     self._record(combo, "dev", "pruned", s_dev, pred)
                     continue
@@ -271,7 +281,11 @@ class ModelSearch:
                 try:
                     s_full = await self.evaluate(combo, scenarios)
                 except self.stop_exceptions as e:
-                    return self._stopped(self._finish(result, current), combo, "full", e, pred)
+                    if isinstance(e, BudgetExceeded):
+                        return self._stopped(self._finish(result, current), combo, "full", e, pred)
+                    self.out_of_quota.add(cand)
+                    self._record(combo, "full", "skipped_quota", predicted=pred, note=str(e)[:200])
+                    continue
                 if s_full.quality >= self.bar:
                     self._record(combo, "full", "passed", s_full, pred)
                     current = combo
