@@ -59,3 +59,12 @@ def test_handcheck_sample_and_agreement(tmp_path):
         w.writerows(rows)
     r = handcheck.score(out)
     assert r["graded"] == 1 and r["judge_more_lenient"] == 1 and r["exact_agreement"] == 0.0
+
+
+def test_partly_stated_points_earn_half():
+    base = {"items": [], "forbidden": []}
+    full = score({**base, "points": [{"n": 1, "evidence": "A1", "complete": True}, {"n": 2, "evidence": "A2"}]})
+    part = score({**base, "points": [{"n": 1, "evidence": "A1", "complete": False}, {"n": 2, "evidence": "A2"}]})
+    both = score({**base, "points": [{"n": 1, "evidence": "A1", "complete": False, "section_ok": False},
+                                     {"n": 2, "evidence": None}]})
+    assert full["accuracy"] == 1.0 and part["accuracy"] == 0.75 and both["accuracy"] == 0.125

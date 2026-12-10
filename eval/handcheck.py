@@ -26,7 +26,10 @@ COLS = ["row", "id", "n", "section", "point", "judge_covered", "judge_evidence",
 def judge_value(p: dict, ids: set[str]) -> float:
     ev = p.get("evidence")
     covered = (str(ev) in ids) if ev else bool(p.get("covered"))
-    return (1.0 if p.get("section_ok", True) else 0.5) if covered else 0.0
+    if not covered:
+        return 0.0
+    value = 1.0 if p.get("complete", True) is not False else 0.5
+    return value if p.get("section_ok", True) else value / 2
 
 
 def sample(answers: Path, n: int, seed: int, out: Path) -> None:

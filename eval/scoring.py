@@ -1,9 +1,9 @@
 """Scoring one answer against one eval scenario.
 
 Metrics (per scenario; aggregated as means):
-  accuracy          key-point recall judged by an LLM: a gold point counts 1 if the answer states it
-                    in the right section (plan / not_allowed / open_question), 0.5 if stated in the
-                    wrong section, else 0.
+  accuracy          key-point recall judged by an LLM: a gold point counts 1 if the answer states all of
+                    it in the right section (plan / not_allowed / open_question), 0.5 if it states only
+                    part of it, half again if in the wrong section, else 0.
   citation_recall   deterministic: share of gold points (that have gold citations) for which the answer
                     cites one of the acceptable documents at the gold page (+/-1 page).
   hallucination     share of answer claims (plan + not_allowed items) that are unsupported:
@@ -26,10 +26,12 @@ You get (1) KEY POINTS a correct answer must contain, each with the section it b
 do not settle it), and (2) the ANSWER's items (ids A1, A2, ...), each with its section and the quotes it cites.
 
 For each key point:
-  "evidence": the id of the answer item that states the substance of this point (same requirement, fact or
-              number; wording may differ; an item may cover several points; text inside a not_allowed item's
-              "alternative" counts), or null if no item states it. Do not require every detail of a long point:
-              the core requirement must be there.
+  "evidence": the id of the answer item that states this point (same requirement, fact or number; wording
+              may differ; an item may cover several points; text inside a not_allowed item's "alternative"
+              counts), or null if no item states it.
+  "complete": true if that item states ALL of the point - every number, condition, party and exception in
+              it; false if it states only part (e.g. the point names two requirements and the item gives one,
+              or the item omits the number). Use null when evidence is null.
   "section_ok": true if that item presents the point with the same polarity (required/allowed vs forbidden vs
               unsettled). A requirement stated inside a not_allowed item's alternative counts as plan.
 For each answer item that is a plan or not_allowed item:
@@ -39,7 +41,7 @@ For each FORBIDDEN statement (false claims a correct answer must not make):
               null. Mentioning it in order to reject it, or as an open question, is NOT asserting it.
 
 Return ONLY JSON:
-{"points": [{"n": 1, "evidence": "A3", "section_ok": true}],
+{"points": [{"n": 1, "evidence": "A3", "complete": true, "section_ok": true}],
  "items": [{"id": "A1", "supported": true}],
  "forbidden": [{"n": 1, "evidence": null}]}"""
 
@@ -111,7 +113,8 @@ def combine(scenario: dict, det: dict, judge: dict | None) -> dict:
         ev = p.get("evidence")
         covered = (str(ev) in ids) if ev else bool(p.get("covered"))  # evidence must name a real item
         if covered:
-            score += 1.0 if p.get("section_ok", True) else 0.5
+            value = 1.0 if p.get("complete", True) is not False else 0.5       # partly stated
+            score += value if p.get("section_ok", True) else value / 2         # wrong section
     # A forbidden statement counts only if the judge names a real answer item that asserts it.
     n_forbidden = len(scenario.get("must_not_include") or [])
     violated = {int(f.get("n", 0)) for f in (judge or {}).get("forbidden", [])

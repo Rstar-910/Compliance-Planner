@@ -474,8 +474,61 @@ def apply_audit() -> None:
                 point["citations"].append(c)
 
 
+# ---------------------------------------------------------------- single-requirement points (2026-12-10)
+# A human spot-check of the judge graded multi-part points as "partly covered" when an answer stated
+# one part but not the other. Points that combine separate requirements (a reader could meet one
+# without the other) are split, so each point is clearly covered or not. Each part keeps the parent's
+# accepted citations (they state the parent rule). Lists that make up ONE requirement (a document
+# list, a tag format, a milestone schedule) stay whole. Applied after AUDIT_EXTRA (whose numbers refer
+# to the points as written above).
+SPLITS = {
+    ("S01", 4): ["Up to 10 orders per second the client's algo need not be registered with the exchange",
+                 "Orders below the threshold are still tagged as algo orders, with a generic algo ID"],
+    ("S01", 7): ["Broker must take an undertaking from the tech-savvy client that he develops his own algos",
+                 "The tech-savvy client has no recourse to the exchange's investor grievance mechanism for losses "
+                 "from his algo"],
+    ("S02", 1): ["The provider of a black-box algo must be registered with SEBI as a Research Analyst",
+                 "A detailed research report must be maintained for each black-box algo"],
+    ("S02", 4): ["The strategy is registered with the exchange through the broker",
+                 "The same algo ID can be used through another broker by quoting the existing algo ID"],
+    ("S03", 3): ["Nearest compliant setup: the empanelled fintech acts as the broker's agent, with the broker as "
+                 "principal"],
+    ("S03", 4): ["Empanelment needs 2 years of securities market experience for a director / partner / proprietor",
+                 "Empanelment needs a minimum net worth of Rs 1 crore (2026 consolidated circular)"],
+    ("S04", 3): ["Alternative: host the strategies on the broker's cloud servers / environment",
+                 "The broker remains responsible for the orders placed through the algos"],
+    ("S05", 3): ["Brokers face a penalty for a missing undertaking: Rs 5,000 per client, up to Rs 1 lakh",
+                 "The algo provider's empanelment may be suspended or revoked"],
+    ("S08", 2): ["Use limit orders instead", "Algos in commodity derivatives must not take liquidity away from the "
+                                              "market"],
+    ("S09", 4): ["Self-declaration of cyber / adverse technical incidents for the previous 3 years",
+                 "Half-yearly VAPT reports from a CERT-In empanelled auditor"],
+    ("S09", 5): ["Application (with undertaking) in the prescribed format",
+                 "Exchange turnaround time is T+30 working days", "A vendor code is allotted on empanelment"],
+    ("S14", 2): ["Prominent and complete disclosure of all charges to the client",
+                 "The arrangement must not create a conflict of interest"],
+    ("S20", 2): ["The exchange issues a registration (algo) ID, communicated through the broker",
+                 "The client's orders are tagged with that algo ID"],
+    ("U05", 1): ["The static IP may be updated at most once per calendar week",
+                 "In extraordinary cases the client may approach the broker for an exception"],
+    ("N01", 2): ["A research analyst who wants to offer a black-box algo must itself become an empanelled algo "
+                 "provider"],
+    ("N03", 2): ["The client must sign an undertaking that he develops his own algos using programming knowledge",
+                 "The client has no recourse to the exchange grievance mechanism for losses from the algo logic"],
+}
+
+
+def apply_splits() -> None:
+    by_id = {s["id"]: s for s in S}
+    for (sid, n) in sorted(SPLITS, key=lambda k: (k[0], -k[1])):     # last first: indices stay valid
+        pts = by_id[sid]["must_include"]
+        old = pts[n - 1]
+        pts[n - 1:n] = [{**old, "point": text, "citations": list(old["citations"])} for text in SPLITS[(sid, n)]]
+
+
 def main():
     apply_audit()
+    apply_splits()
     for s in S:
         s["must_not_include"] = MUST_NOT.get(s["id"], [])
         s["split"] = "held_out" if s["id"] in HELD_OUT else "dev"
