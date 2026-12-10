@@ -193,3 +193,12 @@ def test_long_quotes_are_cut_to_the_window_that_supports_the_claim():
     out = trim_quote(span, "Tag API orders with the exchange-issued algo ID")
     assert len(out.split()) == 25 and out in span and "algo ID issued by the exchange" in out
     assert trim_quote("short quote stays as it is", "anything") == "short quote stays as it is"
+
+
+def test_quote_context_shows_the_rule_under_a_heading():
+    from app.pipeline.verify import quote_context
+    page = ("9. Modifications\n9.1. Change in logic of the algo needs a fresh registration of the strategy.\n9.2. Change in API.\n9.3. Addition of segment/ Version change\nAny such change requires re-registration "
+            "of the algo with the Exchange before use.\n10. Other matters")
+    ctx = quote_context("9.3. Addition of segment/ Version change", page, chars=60)
+    assert "requires re-registration" in ctx and ctx.startswith("...") and "10. Other" not in ctx
+    assert quote_context("text that is not on the page at all", page) == ""

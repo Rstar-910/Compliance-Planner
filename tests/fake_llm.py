@@ -19,6 +19,7 @@ class FakeLLM:
         self.verify_rejects = set(verify_rejects)
         self.quote_words = quote_words
         self.verify_quotes: list[str] = []      # quotes the verify step was shown
+        self.verify_contexts: list[str] = []    # ... and the source text around each
         self.calls: list[tuple[str, str]] = []
 
     async def __call__(self, http, cfg, req):
@@ -45,7 +46,8 @@ class FakeLLM:
                    "items": [{"id": a, "supported": True} for a in ids], "forbidden": []}
         elif step == "verify":
             claims = json.loads(user.split("Claims:\n", 1)[1])
-            self.verify_quotes += [q for c in claims for q in c["quotes"]]
+            self.verify_quotes += [e["quote"] for c in claims for e in c["evidence"]]
+            self.verify_contexts += [e["context"] for c in claims for e in c["evidence"]]
             out = {"results": [{"id": c["id"], "supported": c["id"] not in self.verify_rejects, "reason": "x"}
                                for c in claims]}
         elif not any("Excerpts:" in m["content"] for m in req.messages):

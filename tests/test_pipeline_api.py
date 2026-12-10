@@ -79,10 +79,16 @@ async def test_pipeline_drops_hallucinated_citation(index, models_yaml, tmp_path
 
 
 async def test_pipeline_llm_verify_removes_unsupported(index, models_yaml, tmp_path):
-    rt = runtime(index, models_yaml, tmp_path, FakeLLM(verify_rejects={"P2"}))
+    fake = FakeLLM(verify_rejects={"P2"})
+    rt = runtime(index, models_yaml, tmp_path, fake)
     out = await rt.planner.plan(SCENARIO, RequestBudget(cap_usd=1.0))
     assert [p["step"] for p in out["plan"]] == ["Register the algo with the exchange"]
     assert out["usage"]["verification"]["llm_unsupported"] == 1
+    # the rejected claim is not silently lost: it is reported as an open question with the reason
+    moved = [q for q in out["open_questions"] if q["question"].startswith("Not confirmed by the cited text")]
+    assert len(moved) == 1 and "Whitelist a static IP" in moved[0]["question"]
+    # the verifier saw each quote with the source text around it
+    assert fake.verify_contexts and all(len(c) > len(q) for c, q in zip(fake.verify_contexts, fake.verify_quotes, strict=True))
 
 
 async def test_pipeline_repairs_invalid_json(index, models_yaml, tmp_path):

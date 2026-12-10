@@ -73,6 +73,20 @@ def trim_quote(span: str, claim: str, max_words: int = MAX_QUOTE_WORDS) -> str:
     return " ".join(words[best:best + max_words])
 
 
+def quote_context(quote: str, page: str, chars: int = 200) -> str:
+    """The source text around a (verified, verbatim) quote: `chars` characters on each side, so the
+    LLM check sees what a bare heading or clause number introduces. Empty if it cannot be located."""
+    text = _display(page)
+    i = text.find(_display(quote))
+    if i < 0:                                  # fall back to the first words (case/spacing noise)
+        head = " ".join(_display(quote).split()[:6])
+        i = text.lower().find(head.lower()) if head else -1
+    if i < 0:
+        return ""
+    start, end = max(0, i - chars), min(len(text), i + len(_display(quote)) + chars)
+    return ("..." if start else "") + text[start:end] + ("..." if end < len(text) else "")
+
+
 def trim_citations(items: list[dict], stats: dict) -> None:
     """Cut quotes over MAX_QUOTE_WORDS for the response, in place. Runs after the LLM support check,
     so that check judges the full quote; the response still only shows <= 25 verbatim words."""

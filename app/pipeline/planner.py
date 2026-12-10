@@ -19,7 +19,7 @@ from app.llm.budget import RequestBudget
 from app.llm.router import LLMRouter
 from app.llm.types import AllModelsFailed, BudgetExceeded, ChatRequest
 from app.pipeline import prompts
-from app.pipeline.verify import check_citations, trim_citations
+from app.pipeline.verify import check_citations, quote_context, trim_citations
 from app.retrieve import Retriever
 
 log = logging.getLogger("planner")
@@ -131,9 +131,15 @@ class Planner:
         verify_status = "skipped"
         if sel["verify"].model != SKIP and (plan_items or na_items):
             try:
-                plan_items, na_items = await self._llm_verify(plan_items, na_items, sel["verify"].chain,
-                                                              budget, models_used, stats)
+                plan_items, na_items, rejected = await self._llm_verify(plan_items, na_items, sel["verify"].chain,
+                                                                        budget, models_used, stats)
                 verify_status = "done"
+                # A rejected claim is kept as an open question, not deleted: a wrong rejection then
+                # costs little, and a right one still keeps the claim out of the plan.
+                for claim, reason in rejected:
+                    open_q.append({"question": f"Not confirmed by the cited text: {claim}",
+                                   "why_unclear": f"The verification step found the cited text does not clearly "
+                                                  f"support this ({reason or 'no reason given'})."})
             except BudgetExceeded:
                 verify_status = "skipped_budget"   # answer is already paid for; return it, flagged
             except (AllModelsFailed, PipelineError) as e:
@@ -149,7 +155,8 @@ class Planner:
         if not plan_items and not na_items:
             if drafted:
                 why = (f"The model drafted {drafted} item(s), but none survived verification: their quotes were not "
-                       "found on the cited pages, were not supported, or came only from superseded documents.")
+                       "found on the cited pages, were not supported (see the 'Not confirmed' questions), or came "
+                       "only from superseded documents.")
             else:
                 why = "The model did not draft any plan step or prohibition from the retrieved excerpts."
             open_q.insert(0, {"question": "The documents found did not support a confident plan for this scenario. "
@@ -194,26 +201,34 @@ class Planner:
         return result
 
     async def _llm_verify(self, plan_items, na_items, chain, budget, models_used, stats):
-        claims = []
+        """LLM support check. Returns (kept plan, kept not_allowed, [(claim text, reason)] rejected)."""
+        ctx_chars = int(self.cfg.get("steps", {}).get("verify", {}).get("context_chars", 200))
+        claims, texts = [], {}
         for prefix, items, key in (("P", plan_items, "step"), ("N", na_items, "what")):
             for n, it in enumerate(items, 1):
                 reason = it.get("why", "") or ("Forbidden; alternative: " + str(it.get("alternative", "")))
                 text = f"{it.get(key, '')}. {reason}"
-                claims.append({"id": f"{prefix}{n}", "claim": text[:600],
-                               "quotes": [c["quote"] for c in it["citations"]]})
+                texts[f"{prefix}{n}"] = str(it.get(key, "")) or text
+                evidence = [{"quote": c["quote"],
+                             "context": quote_context(c["quote"], self.index.pages.get((c["document"], c["page"]), ""),
+                                                      ctx_chars)} for c in it["citations"]]
+                claims.append({"id": f"{prefix}{n}", "claim": text[:600], "evidence": evidence})
         out = await self._json_step("verify", chain, prompts.VERIFY_SYSTEM, prompts.verify_user(claims),
                                     budget, models_used)
-        verdicts = {str(r.get("id")): bool(r.get("supported", True))
+        verdicts = {str(r.get("id")): (bool(r.get("supported", True)), str(r.get("reason", ""))[:200])
                     for r in out.get("results", []) if isinstance(r, dict)}
+        rejected: list[tuple[str, str]] = []
 
         def keep(prefix, items):
             kept = []
             for n, it in enumerate(items, 1):
-                if verdicts.get(f"{prefix}{n}", True):
+                ok, why = verdicts.get(f"{prefix}{n}", (True, ""))
+                if ok:
                     kept.append(it)
                 else:
                     stats["llm_unsupported"] += 1
                     stats.setdefault("dropped", []).append(it.get("step") or it.get("what"))
+                    rejected.append((texts[f"{prefix}{n}"], why))
             return kept
 
-        return keep("P", plan_items), keep("N", na_items)
+        return keep("P", plan_items), keep("N", na_items), rejected
