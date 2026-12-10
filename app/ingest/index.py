@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import re
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -46,18 +47,53 @@ def _file_hash(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()[:16]
 
 
-def load_supersession(path: Path | None = None) -> dict:
-    """data/supersession.yaml -> {"documents": {file: meta}, "amendments": [...], "authority_order": [...]}.
-    Each document's meta gains "file" and "amended_by" (derived from the amendments list)."""
-    from app.config import supersession_path
+def in_force_from(meta: dict) -> date:
+    """The day a document starts to apply: its `effective` date if given, else its issue date."""
+    v = meta.get("effective") or meta.get("date")
+    return date.fromisoformat(str(v)) if v else date.min
+
+
+def load_supersession(path: Path | None = None, as_of: date | None = None) -> dict:
+    """data/supersession.yaml -> {"documents": {file: meta}, "amendments", "authority_order", "as_of"}.
+
+    "Currently in force" depends on the date, so each document's status is worked out for `as_of`
+    (AS_OF_DATE, default today). The file records the status as of the newest document; for an
+    earlier date:
+      - a document that does not apply yet (date or `effective` after as_of) -> "not_in_force";
+      - "superseded" only once the replacing document applies, else "current";
+      - an amendment counts only once the amending document applies; "amended_in_part" with no
+        amendment in force yet -> "current".
+    Each document's meta gains "file", "status" (for as_of), "base_status" (as written in the
+    file), "in_force_from" and "amended_by" (amending documents in force on as_of)."""
+    from app.config import as_of_date, supersession_path
     path = path or supersession_path()
+    as_of = as_of or as_of_date()
     data = yaml.safe_load(path.read_text()) if path.exists() else {}
-    docs = {f: {**(m or {}), "file": f, "amended_by": []} for f, m in (data.get("documents") or {}).items()}
-    for a in data.get("amendments") or []:
-        if a.get("target") in docs and a.get("by") not in docs[a["target"]]["amended_by"]:
-            docs[a["target"]]["amended_by"].append(a.get("by"))
+    raw = {f: dict(m or {}) for f, m in (data.get("documents") or {}).items()}
+
+    def applies(f: str) -> bool:
+        return f == "any_circular" or (f in raw and in_force_from(raw[f]) <= as_of)
+
+    docs = {}
+    for f, m in raw.items():
+        base = m.get("status", "current")
+        amended_by = []
+        for a in data.get("amendments") or []:
+            if a.get("target") == f and applies(a.get("by")) and a.get("by") not in amended_by:
+                amended_by.append(a.get("by"))
+        if not applies(f):
+            status = "not_in_force"
+        elif base == "superseded":
+            status = "superseded" if m.get("replaced_by") and applies(m["replaced_by"]) else "current"
+        elif base == "amended_in_part":
+            status = "amended_in_part" if amended_by else "current"
+        else:
+            status = base
+        docs[f] = {**m, "file": f, "base_status": base, "status": status,
+                   "in_force_from": str(in_force_from(m)), "amended_by": amended_by,
+                   "replaced_by": m.get("replaced_by") if status == "superseded" else None}
     return {"documents": docs, "amendments": data.get("amendments") or [],
-            "authority_order": data.get("authority_order") or []}
+            "authority_order": data.get("authority_order") or [], "as_of": as_of}
 
 
 def build_index(docs_dir: Path, out_dir: Path) -> dict:
@@ -109,14 +145,15 @@ class Index:
     """In-memory hybrid index. Loaded once per process."""
 
     def __init__(self, index_dir: Path, docs_dir: Path, load_embedder: bool = True,
-                 supersession_path: Path | None = None):
+                 supersession_path: Path | None = None, as_of: date | None = None):
         self.chunks = [Chunk(**json.loads(l)) for l in open(index_dir / "chunks.jsonl")]
         self.by_id = {c.chunk_id: c for c in self.chunks}
         # A quote is checked against the page text and, on OCR pages, the original text layer too.
         self.pages = {(r["document"], r["page"]): "\n\n".join(filter(None, [r["text"], r.get("text_layer")]))
                       for r in map(json.loads, open(index_dir / "pages.jsonl"))}
         self.emb = np.load(index_dir / "emb.npy")
-        self.supersession = load_supersession(supersession_path)
+        self.supersession = load_supersession(supersession_path, as_of)
+        self.as_of: date = self.supersession["as_of"]
         self.registry = self.supersession["documents"]
         self.authority_order = self.supersession["authority_order"]
         self.bm25 = BM25Okapi([tokenize(_embed_text(c, self.registry)) for c in self.chunks])

@@ -102,7 +102,7 @@ class Planner:
 
         # 2. retrieve (CPU-bound embedding -> worker thread, keeps the event loop responsive)
         retrieved = await asyncio.to_thread(self.retriever.search, [scenario] + queries)
-        excerpts, labels = prompts.format_excerpts(retrieved, self.index.authority_order)
+        excerpts, labels = prompts.format_excerpts(retrieved, self.index.authority_order, self.index.as_of)
 
         # 3. draft
         draft = await self._json_step("draft", sel["draft"].chain, prompts.DRAFT_SYSTEM,
@@ -143,6 +143,7 @@ class Planner:
                 "input_tokens": budget.input_tokens,
                 "output_tokens": budget.output_tokens,
                 "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                "as_of_date": str(self.index.as_of),
                 "models": models_used,
                 "verification": {"llm_check": verify_status,
                                  **{k: v for k, v in stats.items() if k != "dropped"}},

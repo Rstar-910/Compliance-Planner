@@ -34,7 +34,7 @@ Rules:
    Keep "step", "why", "what" and "alternative" short (one sentence each, under 35 words).
 2. Only state what the cited quote actually says. If no excerpt supports a point, put it in open_questions.
 3. Each excerpt shows its document (see the Documents legend for issuer, type, date and status). When two excerpts
-   conflict, follow the rule currently in force: the higher type in the Authority order wins, and within the same
+   conflict, follow the rule in force on the "Answer as of" date: the higher type in the Authority order wins, and within the same
    type the later document in force wins. Say in "why" which document you relied on and which it replaces.
    Never cite a document marked superseded as the current rule; treat status "uncertain" with care.
 4. Be thorough and specific. Include EVERY requirement in the excerpts that applies to the scenario:
@@ -55,7 +55,8 @@ Return ONLY a JSON object:
  "open_questions": [{"question": "...", "why_unclear": "..."}]}"""
 
 
-def format_excerpts(retrieved, authority_order: list[str] | None = None) -> tuple[str, dict[str, object]]:
+def format_excerpts(retrieved, authority_order: list[str] | None = None,
+                    as_of=None) -> tuple[str, dict[str, object]]:
     """Render retrieved chunks as [C1]..[Cn]; return text and the label->Retrieved map.
     Document details (name, issuer, date, status) are listed once in a legend to save tokens."""
     docs: dict[str, str] = {}
@@ -77,7 +78,9 @@ def format_excerpts(retrieved, authority_order: list[str] | None = None) -> tupl
         label = f"C{n}"
         labels[label] = r
         lines.append(f"[{label} | {docs[r.chunk.document]} p.{r.chunk.page}] {r.chunk.text}")
-    head = f"Authority order (highest first): {' > '.join(authority_order)}\n\n" if authority_order else ""
+    head = f"Answer as of {as_of}: statuses below are the rules in force on that date.\n" if as_of else ""
+    head += f"Authority order (highest first): {' > '.join(authority_order)}\n" if authority_order else ""
+    head += "\n" if head else ""
     return head + "Documents:\n" + "\n".join(legend) + "\n\nExcerpts:\n" + "\n\n".join(lines), labels
 
 

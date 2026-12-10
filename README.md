@@ -171,6 +171,13 @@ scenario ─► understand (LLM: actors, issues, 4-6 search queries)
 - which sections were amended and by what (e.g. corrigendum 08 revises paras 2.1, 2.4.1 and 6.2.x of doc 05; doc 12 overrides doc 03 on static IPs);
 - the authority order used when sources disagree: SEBI regulations > SEBI circulars > NSE circulars > NSE FAQ, then the latest document in force.
 
+**`AS_OF_DATE` (default: today).** "Currently in force" depends on the date. The file records statuses as of the newest document, and at startup each document's status is recomputed for `AS_OF_DATE`:
+- A document whose date (or `effective` date) is later does not apply and is never retrieved. Doc 14 counts from 2026-11-09, not its 2026-10-10 issue date.
+- A document is superseded only once its replacement applies: with `AS_OF_DATE=2026-04-01`, doc 10 is current again and docs 11, 12 and 14 are excluded.
+- An amendment counts only once the amending document applies.
+
+The prompt states the date ("Answer as of …") and every response reports it in `usage.as_of_date`.
+
 It is data, not prompt text, so adding an amending document is a data change only. Superseded documents rank lower in retrieval (and pull in their replacement); `uncertain` ones (doc 16, a tracked-changes draft) rank somewhat lower.
 
 ## Reliability and cost controls

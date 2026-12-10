@@ -66,7 +66,8 @@ class Retriever:
 
     def _weight(self, doc: str) -> float:
         status = self.index.doc_meta(doc).get("status", "current")
-        return {"superseded": self.superseded_weight, "uncertain": self.uncertain_weight}.get(status, 1.0)
+        return {"superseded": self.superseded_weight, "uncertain": self.uncertain_weight,
+                "not_in_force": 0.0}.get(status, 1.0)    # not issued / not effective on AS_OF_DATE
 
     def search(self, queries: list[str], max_chunks: int | None = None) -> list[Retrieved]:
         queries = [q for q in queries if q and q.strip()][:8] or ["algorithmic trading"]
@@ -81,7 +82,7 @@ class Retriever:
         def take(i) -> bool:
             c = self.index.chunks[i]
             key = (c.document, c.page)
-            if i in picked or per_page.get(key, 0) >= self.per_page:
+            if i in picked or weights[i] == 0 or per_page.get(key, 0) >= self.per_page:
                 return False
             per_page[key] = per_page.get(key, 0) + 1
             picked.append(int(i))

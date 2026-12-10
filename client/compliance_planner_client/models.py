@@ -9,7 +9,7 @@ class _Model(BaseModel):
 
 
 class PlanRequest(_Model):
-    scenario: str = Field(min_length=10, max_length=8000)
+    scenario: str = Field(min_length=10, max_length=5000)   # same limits as the server
     max_cost_usd: float | None = Field(default=None, gt=0)
 
 
@@ -47,6 +47,7 @@ class Usage(_Model):
     output_tokens: int
     latency_ms: float
     models: list[ModelUse] = []
+    as_of_date: str | None = None   # the date whose rules in force were applied (AS_OF_DATE)
 
 
 class PlanResponse(_Model):

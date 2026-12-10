@@ -29,7 +29,7 @@ def ensure_index(s: Settings) -> Index:
     if is_stale(s.index_dir, s.docs_dir):
         log.warning("index missing or stale - building it now (normally done at image build time)")
         build_index(s.docs_dir, s.index_dir)
-    return Index(s.index_dir, s.docs_dir)
+    return Index(s.index_dir, s.docs_dir, as_of=s.as_of_date)
 
 
 def build_runtime(s: Settings | None = None, ledger: BudgetLedger | None = None,
