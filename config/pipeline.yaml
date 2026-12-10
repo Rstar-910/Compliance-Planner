@@ -6,7 +6,8 @@ steps:
     max_tokens: 4000      # models with tight per-minute token limits cap this via max_output_tokens
   verify:
     max_tokens: 1500
-    context_chars: 200    # source text shown on each side of every quote (lets a heading quote be judged)
+    context_chars: 200    # source text shown on each side of a short quote (lets a heading quote be judged)
+    context_max_quote_words: 15   # only quotes this short get context (long quotes carry their meaning)
     optional: true        # the optimizer may set it to "skip" if quality holds without it
 
 # Eval judge (evaluate / optimize only). One fixed model, never a silent fallback to another one:

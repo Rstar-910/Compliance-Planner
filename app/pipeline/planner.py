@@ -230,7 +230,9 @@ class Planner:
 
     async def _llm_verify(self, plan_items, na_items, chain, budget, models_used, stats):
         """LLM support check. Returns (kept plan, kept not_allowed, [(claim text, reason)] rejected)."""
-        ctx_chars = int(self.cfg.get("steps", {}).get("verify", {}).get("context_chars", 200))
+        vcfg = self.cfg.get("steps", {}).get("verify", {})
+        ctx_chars = int(vcfg.get("context_chars", 200))
+        ctx_max_words = int(vcfg.get("context_max_quote_words", 15))
         claims, texts = [], {}
         for prefix, items, key in (("P", plan_items, "step"), ("N", na_items, "what")):
             for n, it in enumerate(items, 1):
@@ -240,9 +242,12 @@ class Planner:
                 # not read like a permission)
                 lead = "Not confirmed by the cited text" if prefix == "P" else "Not confirmed that this is forbidden"
                 texts[f"{prefix}{n}"] = f"{lead}: {it.get(key, '') or text}"
+                # Context only for short quotes (headings, clause numbers, fragments): a long quote
+                # carries its own meaning, and context on every quote doubled the verify step's tokens.
                 evidence = [{"quote": c["quote"],
                              "context": quote_context(c["quote"], self.index.pages.get((c["document"], c["page"]), ""),
-                                                      ctx_chars)} for c in it["citations"]]
+                                                      ctx_chars) if len(c["quote"].split()) <= ctx_max_words else ""}
+                            for c in it["citations"]]
                 claims.append({"id": f"{prefix}{n}", "claim": text[:600], "evidence": evidence})
         out = await self._json_step("verify", chain, prompts.VERIFY_SYSTEM, prompts.verify_user(claims),
                                     budget, models_used)
