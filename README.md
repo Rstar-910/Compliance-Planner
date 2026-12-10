@@ -253,10 +253,17 @@ The client provides:
 ## Tests
 
 ```bash
-uv venv && uv pip install -e ".[dev]" && ingest   # ingest builds data/index (needed by pipeline tests)
+uv venv && uv pip install -r requirements-dev.txt && uv pip install --no-deps -e .   # pinned versions
+ingest                                            # builds data/index (needed by pipeline and load tests)
 pytest                                            # server: LLM layer, pipeline, API, optimizer, load suite (no network)
+ruff check .                                      # lint (config in pyproject.toml)
 cd client && pip install -e ".[test]" && pytest   # client library
+
+docker compose run --rm planner pytest            # the same server suite inside the image
 ```
+
+`requirements.txt` (runtime) and `requirements-dev.txt` (plus pytest and ruff) pin the exact versions the suite passed with. They're generated from `pyproject.toml` for every platform:
+`uv pip compile pyproject.toml [--extra dev] --universal --python-version 3.12 --no-annotate -o requirements[-dev].txt`.
 
 ## Load and chaos test
 

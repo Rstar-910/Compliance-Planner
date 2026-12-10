@@ -151,7 +151,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         path = ROOT / "eval/scenarios.jsonl"
         if not path.exists():
             return []
-        rows = [json.loads(l) for l in open(path) if l.strip()]
+        rows = [json.loads(line) for line in open(path) if line.strip()]
         picks = [r for r in rows if r["id"] in ("S01", "S02", "S03", "S07", "S10", "U03")] or rows[:6]
         return [{"id": r["id"], "category": r["category"], "scenario": r["scenario"]} for r in picks]
 
@@ -162,13 +162,14 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             p = ROOT / "reports" / name
             if not p.exists():
                 continue
-            rows = [json.loads(l) for l in open(p) if l.strip()]
+            rows = [json.loads(line) for line in open(p) if line.strip()]
             for r in sorted(rows, key=lambda r: r["id"] != id):   # requested id first
                 if r.get("ok") and r.get("answer"):
-                    scen = next((json.loads(l)["scenario"] for l in open(ROOT / "eval/scenarios.jsonl")
-                                 if json.loads(l)["id"] == r["id"]), "")
+                    scen = next((json.loads(line)["scenario"] for line in open(ROOT / "eval/scenarios.jsonl")
+                                 if json.loads(line)["id"] == r["id"]), "")
                     return {"id": r["id"], "scenario": scen, "source": f"reports/{name}", "answer": r["answer"]}
-        return JSONResponse(status_code=404, content={"error": {"type": "not_found", "message": "no saved answers yet"}})
+        return JSONResponse(status_code=404,
+                            content={"error": {"type": "not_found", "message": "no saved answers yet"}})
 
     @app.get("/ui/reports", include_in_schema=False)
     async def reports():
@@ -186,7 +187,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         sel = app.state.rt.settings.selected_path
         if sel.exists():
             out["selected"] = yaml.safe_load(sel.read_text())
-        out["documents"] = [{"file": d, **{k: str(v) for k, v in m.items() if k in ("issuer", "date", "title", "status")}}
+        keep = ("issuer", "date", "title", "status")
+        out["documents"] = [{"file": d, **{k: str(v) for k, v in m.items() if k in keep}}
                             for d, m in sorted(app.state.rt.index.registry.items())]
         return out
 
@@ -241,7 +243,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             return error(502, "upstream_error", e.public_summary())
         except PipelineError as e:
             return error(502, "upstream_error", str(e))
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return error(504, "upstream_timeout", f"request exceeded {rt.settings.request_timeout_s:.0f}s")
 
     return app

@@ -94,7 +94,7 @@ def apply_ocr(path: Path, pages: list[Page], ocr_texts: list[str], vocab: set[st
     Returns the page numbers that now use OCR text."""
     used = []
     with pymupdf.open(path) as d:
-        for page, raw in zip(pages, ocr_texts):
+        for page, raw in zip(pages, ocr_texts, strict=True):
             # judged on the raw text layer: a page whose text is all struck out is not "blank"
             near_blank = len(d[page.page - 1].get_text().split()) < ocr.NEAR_BLANK_WORDS
             if page.cleaned and not near_blank:

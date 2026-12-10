@@ -28,7 +28,7 @@ class QuotaExhausted(Exception):
 
 
 def load_scenarios(path: Path) -> list[dict]:
-    return [json.loads(l) for l in open(path) if l.strip()]
+    return [json.loads(line) for line in open(path) if line.strip()]
 
 
 @dataclass
@@ -123,7 +123,8 @@ async def judge(rt: Runtime, judge_model: str, scenario: dict, items: list[dict]
     req = ChatRequest(messages=[{"role": "system", "content": scoring.JUDGE_SYSTEM},
                                 {"role": "user", "content": scoring.judge_user(scenario, items)}],
                       max_tokens=4000, json_mode=True)
-    cost = lambda: sum(c.cost_usd for c in budget.calls)
+    def cost():
+        return sum(c.cost_usd for c in budget.calls)
     for attempt in range(attempts):
         try:
             res = await rt.router.chat("judge", [judge_model], req, budget)
@@ -173,7 +174,8 @@ async def run_one(rt: Runtime, scenario: dict, selection: dict[str, StepSelectio
     scores = scoring.combine(scenario, det, verdict)
     raw_total, raw_bad = scoring.raw_draft_grounding(trace, rt.index.pages)
     return ScenarioResult(
-        scenario["id"], True, judged=scores["judged"], accuracy=scores["accuracy"], citation_recall=scores["citation_recall"],
+        scenario["id"], True, judged=scores["judged"], accuracy=scores["accuracy"],
+        citation_recall=scores["citation_recall"],
         hallucination_rate=scores["hallucination_rate"], quality=scores["quality"], claims=scores["claims"],
         bad_claims=scores["bad_claims"], stale_claims=scores["stale_claims"], raw_claims=raw_total,
         raw_ungrounded=raw_bad, cost_usd=trace.get("nominal_cost_usd", answer["usage"]["cost_usd"]),
@@ -213,7 +215,8 @@ def summarize(results: list[ScenarioResult]) -> EvalSummary:
     graded = [r for r in results if not r.ok or r.judged]
     ng = len(graded)
     n = len(results)
-    mean = lambda xs: statistics.fmean(xs) if xs else 0.0
+    def mean(xs):
+        return statistics.fmean(xs) if xs else 0.0
     claims = sum(r.claims for r in ok)
     raw_claims = sum(r.raw_claims for r in ok)
     return EvalSummary(

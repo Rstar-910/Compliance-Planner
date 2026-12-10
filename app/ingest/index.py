@@ -22,8 +22,8 @@ import numpy as np
 import yaml
 from rank_bm25 import BM25Okapi
 
-from app.ingest.chunk import Chunk, chunk_pages
 from app.ingest import ocr
+from app.ingest.chunk import Chunk, chunk_pages
 from app.ingest.extract import apply_ocr, extract
 
 log = logging.getLogger("index")
@@ -146,7 +146,7 @@ class Index:
 
     def __init__(self, index_dir: Path, docs_dir: Path, load_embedder: bool = True,
                  supersession_path: Path | None = None, as_of: date | None = None):
-        self.chunks = [Chunk(**json.loads(l)) for l in open(index_dir / "chunks.jsonl")]
+        self.chunks = [Chunk(**json.loads(line)) for line in open(index_dir / "chunks.jsonl")]
         self.by_id = {c.chunk_id: c for c in self.chunks}
         # A quote is checked against the page text and, on OCR pages, the original text layer too.
         self.pages = {(r["document"], r["page"]): "\n\n".join(filter(None, [r["text"], r.get("text_layer")]))

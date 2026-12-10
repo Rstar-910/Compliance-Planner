@@ -115,7 +115,8 @@ class Planner:
         open_q = [i for i in (draft.get("open_questions") or []) if isinstance(i, dict)]
 
         # 4a. deterministic citation check
-        page_text = lambda d, p: self.index.pages.get((d, p), "")
+        def page_text(d, p):
+            return self.index.pages.get((d, p), "")
         plan_items = check_citations(plan_items, labels, page_text, stats, self.index.doc_pages)
         na_items = check_citations(na_items, labels, page_text, stats, self.index.doc_pages)
         # Items supported only by a superseded document: the point may still matter, but we cannot
@@ -148,7 +149,8 @@ class Planner:
             else:
                 why = "The model did not draft any plan step or prohibition from the retrieved excerpts."
             open_q.insert(0, {"question": "The documents found did not support a confident plan for this scenario. "
-                                          "Can it be rephrased with more detail (who is involved, what they want to do)?",
+                                          "Can it be rephrased with more detail "
+                                          "(who is involved, what they want to do)?",
                               "why_unclear": why})
 
         result = {
@@ -191,7 +193,8 @@ class Planner:
         claims = []
         for prefix, items, key in (("P", plan_items, "step"), ("N", na_items, "what")):
             for n, it in enumerate(items, 1):
-                text = f"{it.get(key, '')}. {it.get('why', '') or ('Forbidden; alternative: ' + str(it.get('alternative', '')))}"
+                reason = it.get("why", "") or ("Forbidden; alternative: " + str(it.get("alternative", "")))
+                text = f"{it.get(key, '')}. {reason}"
                 claims.append({"id": f"{prefix}{n}", "claim": text[:600],
                                "quotes": [c["quote"] for c in it["citations"]]})
         out = await self._json_step("verify", chain, prompts.VERIFY_SYSTEM, prompts.verify_user(claims),

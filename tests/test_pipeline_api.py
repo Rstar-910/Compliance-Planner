@@ -10,9 +10,10 @@ from app.pipeline.planner import parse_json
 from app.pipeline.verify import find_quote
 from app.runtime import build_runtime
 from tests.fake_llm import FakeLLM
+from tests.paths import DOCS_DIR, HAS_INDEX, INDEX_DIR
 
 ROOT = Path(__file__).resolve().parent.parent
-pytestmark = pytest.mark.skipif(not (ROOT / "data/index/chunks.jsonl").exists(),
+pytestmark = pytest.mark.skipif(not HAS_INDEX,
                                 reason="index not built (run `ingest`)")
 
 SCENARIO = "A stockbroker wants to let its retail clients run their own Python strategies through its trading API."
@@ -21,7 +22,7 @@ SCENARIO = "A stockbroker wants to let its retail clients run their own Python s
 @pytest.fixture(scope="module")
 def index():
     from app.ingest.index import Index
-    return Index(ROOT / "data/index", ROOT / "documents")
+    return Index(INDEX_DIR, DOCS_DIR)
 
 
 @pytest.fixture
@@ -250,6 +251,7 @@ async def test_pipeline_turns_superseded_only_items_into_open_questions(index, m
 
 async def test_plan_responses_carry_request_id_and_cost_headers(index, models_yaml, tmp_path):
     import httpx as _httpx
+
     from app.api import create_app
     rt = runtime(index, models_yaml, tmp_path, FakeLLM())
     app = create_app(rt)
@@ -269,6 +271,7 @@ async def test_plan_responses_carry_request_id_and_cost_headers(index, models_ya
 # ---------------------------------------------------------------- input and prompt hardening
 async def test_scenario_validation_trims_and_rejects_non_english(index, models_yaml, tmp_path):
     import httpx as _httpx
+
     from app.api import create_app
     app = create_app(runtime(index, models_yaml, tmp_path, FakeLLM()))
     async with app.router.lifespan_context(app):

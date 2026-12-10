@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from app.ingest.index import load_supersession
+from tests.paths import DOCS_DIR, HAS_INDEX, INDEX_DIR
 
 ROOT = Path(__file__).resolve().parent.parent
 LATEST = date(2026, 12, 9)      # after every document: statuses as written in the file
@@ -84,11 +85,11 @@ def test_amendment_counts_only_once_the_amending_document_applies():
     assert statuses(date(2025, 10, 1))[D01] == "amended_in_part"
 
 
-@pytest.mark.skipif(not (ROOT / "data/index/chunks.jsonl").exists(), reason="index not built")
+@pytest.mark.skipif(not HAS_INDEX, reason="index not built")
 def test_retrieval_never_returns_documents_not_yet_in_force():
     from app.ingest.index import Index
     from app.retrieve import Retriever
-    index = Index(ROOT / "data/index", ROOT / "documents", as_of=date(2026, 4, 1))
+    index = Index(INDEX_DIR, DOCS_DIR, as_of=date(2026, 4, 1))
     got = Retriever(index, max_chunks=24).search(["static IP undertaking from tech-savvy client",
                                                   "NNF algo order tagging consolidated circular"])
     docs = {r.chunk.document for r in got}

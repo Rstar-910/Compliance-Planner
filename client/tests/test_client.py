@@ -1,6 +1,5 @@
 import httpx
 import pytest
-
 from compliance_planner_client import (
     AsyncPlannerClient,
     BudgetExceededError,

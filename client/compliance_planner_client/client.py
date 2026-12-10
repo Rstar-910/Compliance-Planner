@@ -83,7 +83,8 @@ class _Base:
 
     @staticmethod
     def _body(scenario: str | PlanRequest, max_cost_usd: float | None) -> dict:
-        req = scenario if isinstance(scenario, PlanRequest) else PlanRequest(scenario=scenario, max_cost_usd=max_cost_usd)
+        req = scenario if isinstance(scenario, PlanRequest) else \
+            PlanRequest(scenario=scenario, max_cost_usd=max_cost_usd)
         return req.model_dump(exclude_none=True)
 
     @staticmethod

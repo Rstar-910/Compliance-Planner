@@ -54,7 +54,7 @@ class Retriever:
         fused = np.zeros(n, dtype=np.float64)
         per_query = []
         qvecs = self.index.embed_queries(queries)
-        for q, qv in zip(queries, qvecs):
+        for q, qv in zip(queries, qvecs, strict=True):
             mine = np.zeros(n, dtype=np.float64)
             for scores in (self.index.bm25_scores(q), self.index.dense_scores(qv)):
                 top = np.argsort(-scores)[: self.top_per_query]

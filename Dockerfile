@@ -13,12 +13,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir uv
 
-# dependencies first (better layer caching)
+# Pinned dependencies first (own layer: code changes don't reinstall them). requirements-dev.txt is
+# requirements.txt plus pytest/ruff, so the test suite runs in the image: docker compose run --rm planner pytest
+COPY requirements-dev.txt ./
+RUN uv pip install --system --no-cache -r requirements-dev.txt
 COPY pyproject.toml ./
 COPY app ./app
 COPY eval ./eval
 COPY optimize ./optimize
-RUN uv pip install --system --no-cache -e .
+RUN uv pip install --system --no-cache --no-deps -e .
 
 COPY documents ./documents
 COPY data/supersession.yaml ./data/supersession.yaml

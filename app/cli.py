@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import sys
-from pathlib import Path
 
 from app.config import ROOT, ConfigError, StepSelection, load_models, load_pipeline, settings
 from app.llm.budget import BudgetLedger
@@ -39,7 +38,8 @@ def _strongest(models) -> str:
     avail = [m for m, c in models.items() if c.available and not c.judge_only]
     if not avail:
         sys.exit("error: no model in models.yaml has its API key set (see .env.example)")
-    p = lambda m: models[m].price_per_million_tokens
+    def p(m):
+        return models[m].price_per_million_tokens
     return max(avail, key=lambda m: p(m).input + 3 * p(m).output)
 
 
@@ -167,7 +167,8 @@ async def probe_models(rt, models) -> dict[str, str]:
 @_config_errors
 def optimize_main():
     _setup_logging()
-    ap = argparse.ArgumentParser(prog="python -m optimize", description="Search the cheapest model per step that meets a quality bar.")
+    ap = argparse.ArgumentParser(prog="python -m optimize",
+                                 description="Search the cheapest model per step that meets a quality bar.")
     ap.add_argument("--eval", default="eval/scenarios.jsonl")
     ap.add_argument("--min-quality", type=float, default=0.8)
     ap.add_argument("--budget-usd", type=float, default=5.0, help="hard cap on money the search may spend")

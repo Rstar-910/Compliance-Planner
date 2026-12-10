@@ -47,10 +47,10 @@ def main():
     answers = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "reports/diag_eval.answers.jsonl"
     analyses = {}
     if answers.exists():
-        for l in open(answers):
-            r = json.loads(l)
+        for line in open(answers):
+            r = json.loads(line)
             analyses[r["id"]] = (r.get("trace") or {}).get("analysis")
-    scenarios = [json.loads(l) for l in open(ROOT / "eval/scenarios.jsonl")]
+    scenarios = [json.loads(line) for line in open(ROOT / "eval/scenarios.jsonl")]
     s = settings()
     index = Index(s.index_dir, s.docs_dir)
     r = load_pipeline(s.pipeline_path).get("retrieval", {})

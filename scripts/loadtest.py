@@ -32,7 +32,7 @@ async def main():
     ap.add_argument("--fake-stats", default=None)
     args = ap.parse_args()
 
-    scenarios = [json.loads(l)["scenario"] for l in open(ROOT / "eval/scenarios.jsonl")]
+    scenarios = [json.loads(line)["scenario"] for line in open(ROOT / "eval/scenarios.jsonl")]
     async with httpx.AsyncClient(base_url=args.url, timeout=300, limits=httpx.Limits(max_connections=200)) as c:
         before = (await c.get("/v1/usage")).json()
         sem = asyncio.Semaphore(args.concurrency)
@@ -57,7 +57,8 @@ async def main():
 
     codes = collections.Counter(str(s) for s, _, _ in results)
     lat = sorted(t for s, t, _ in results if s == 200)
-    pct = lambda q: lat[min(len(lat) - 1, int(q * (len(lat) - 1)))] if lat else 0
+    def pct(q):
+        return lat[min(len(lat) - 1, int(q * (len(lat) - 1)))] if lat else 0
     ok_cost = sum(b["usage"]["cost_usd"] for s, _, b in results if s == 200)
     errors = collections.Counter(b.get("error", {}).get("type") for s, _, b in results if s != 200)
     spent = after["spent_usd"] - before["spent_usd"]

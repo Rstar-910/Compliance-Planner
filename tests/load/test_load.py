@@ -25,14 +25,15 @@ from app.api import create_app
 from app.config import settings as load_settings
 from app.llm.budget import BudgetLedger
 from app.llm.router import RetryPolicy
-from app.llm.types import LLMTimeout, ProviderError, RateLimitError
+from app.llm.types import ProviderError, RateLimitError
 from app.runtime import build_runtime
 from tests.fake_llm import FakeLLM
+from tests.paths import DOCS_DIR, HAS_INDEX, INDEX_DIR
 
 ROOT = Path(__file__).resolve().parents[2]
 WINDOW = 1.0
 RESULTS: dict[str, dict] = {}
-pytestmark = pytest.mark.skipif(not (ROOT / "data/index/chunks.jsonl").exists(), reason="index not built")
+pytestmark = pytest.mark.skipif(not HAS_INDEX, reason="index not built")
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -47,7 +48,7 @@ def write_report():
 @pytest.fixture(scope="module")
 def index():
     from app.ingest.index import Index
-    return Index(ROOT / "data/index", ROOT / "documents")
+    return Index(INDEX_DIR, DOCS_DIR)
 
 
 class Provider:
@@ -107,7 +108,7 @@ def make_app(index, tmp_path, provider, specs, total=10.0, request_timeout=30.0,
 
 
 async def fire(app, n: int) -> list[httpx.Response]:
-    scenarios = [json.loads(l)["scenario"] for l in open(ROOT / "eval/scenarios.jsonl")]
+    scenarios = [json.loads(line)["scenario"] for line in open(ROOT / "eval/scenarios.jsonl")]
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t", timeout=120) as c:
             return await asyncio.gather(*(c.post("/v1/plan", json={"scenario": scenarios[i % len(scenarios)]})

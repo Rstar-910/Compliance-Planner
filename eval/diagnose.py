@@ -32,8 +32,8 @@ def near(gold: set, have: set, tol: int = 1) -> bool:
 
 
 def main(path: str):
-    scen = {json.loads(l)["id"]: json.loads(l) for l in open(ROOT / "eval/scenarios.jsonl")}
-    rows = [json.loads(l) for l in open(path)]
+    scen = {json.loads(line)["id"]: json.loads(line) for line in open(ROOT / "eval/scenarios.jsonl")}
+    rows = [json.loads(line) for line in open(path)]
     cats = collections.Counter()
     by_tag = collections.defaultdict(collections.Counter)
     examples = collections.defaultdict(list)
@@ -93,7 +93,8 @@ def main(path: str):
     print("\nby scenario tag:")
     for t, c in sorted(by_tag.items()):
         print(f"  {t:12} {dict(c)}")
-    for c in ("retrieval_miss", "generation_miss", "verifier_drop", "judge_or_key", "unsettled_missed", "wrong_section"):
+    for c in ("retrieval_miss", "generation_miss", "verifier_drop", "judge_or_key", "unsettled_missed",
+              "wrong_section"):
         if examples[c]:
             print(f"\n[{c}] examples:")
             for e in examples[c][:8]:

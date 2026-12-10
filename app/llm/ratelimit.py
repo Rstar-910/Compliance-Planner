@@ -105,7 +105,7 @@ class RateLimiter:
                             return ev
                         try:   # sleep until the window frees up, or an earlier-deadline caller arrives
                             await asyncio.wait_for(self._cond.wait(), min(wait, 5.0) + 0.001)
-                        except asyncio.TimeoutError:
+                        except TimeoutError:
                             pass
                     else:
                         await self._cond.wait()

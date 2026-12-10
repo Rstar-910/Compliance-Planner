@@ -5,7 +5,8 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.config import Settings, load_models, load_pipeline, load_selection, settings as get_settings
+from app.config import Settings, load_models, load_pipeline, load_selection
+from app.config import settings as get_settings
 from app.ingest.index import Index, build_index, is_stale
 from app.llm.budget import BudgetLedger
 from app.llm.router import LLMRouter, ResponseCache, RetryPolicy
@@ -42,7 +43,8 @@ def build_runtime(s: Settings | None = None, ledger: BudgetLedger | None = None,
     if ledger is None:
         ledger = BudgetLedger(s.total_budget_usd, persist_path=s.ledger_path)
     kw = {"call": call} if call else {}
-    router = LLMRouter(models, ledger, policy=RetryPolicy(max_attempts=s.max_retries + 1, max_queue_wait_s=s.max_queue_wait_s,
+    router = LLMRouter(models, ledger, policy=RetryPolicy(max_attempts=s.max_retries + 1,
+                                                        max_queue_wait_s=s.max_queue_wait_s,
                                                         max_retry_after_s=min(s.max_queue_wait_s, 120.0)),
                        breaker_failures=s.breaker_failures, breaker_cooldown_s=s.breaker_cooldown_s,
                        cache=cache, **kw)

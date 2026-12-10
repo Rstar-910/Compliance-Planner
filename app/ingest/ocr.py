@@ -58,7 +58,7 @@ def mode() -> str:
 
 
 def words(text: str) -> list[str]:
-    text = "\n".join(l for l in text.split("\n") if not _NOISE_LINE.search(l))
+    text = "\n".join(line for line in text.split("\n") if not _NOISE_LINE.search(line))
     return re.findall(r"[a-z0-9]+", text.lower().replace("’", "'"))
 
 

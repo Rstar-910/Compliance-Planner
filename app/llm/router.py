@@ -35,8 +35,8 @@ from app.llm.types import (
     BudgetExceeded,
     ChatRequest,
     ChatResult,
-    LLMError,
     DailyQuotaExceeded,
+    LLMError,
     LLMTimeout,
     ModelUnavailable,
     RateLimitError,
@@ -218,8 +218,8 @@ class LLMRouter:
                     raise QueueTimeout(f"{cfg.id}: no rate-limit slot within {max_wait:.0f}s")
                 try:
                     ev = await asyncio.wait_for(limiter.acquire(est_in + max_out, budget.deadline), max_wait)
-                except asyncio.TimeoutError:
-                    raise QueueTimeout(f"{cfg.id}: no rate-limit slot within {max_wait:.0f}s")
+                except TimeoutError:
+                    raise QueueTimeout(f"{cfg.id}: no rate-limit slot within {max_wait:.0f}s") from None
                 t0 = time.perf_counter()
                 sent = True
                 try:
@@ -231,8 +231,8 @@ class LLMRouter:
                     else:
                         text, in_tok, out_tok = await asyncio.wait_for(
                             self._call(self.http, cfg, req), cfg.timeout_s * 1.2 + 0.5)
-                except asyncio.TimeoutError:
-                    raise LLMTimeout(f"{cfg.id}: timed out after {cfg.timeout_s}s")
+                except TimeoutError:
+                    raise LLMTimeout(f"{cfg.id}: timed out after {cfg.timeout_s}s") from None
                 latency_ms = (time.perf_counter() - t0) * 1000
                 limiter.reconcile(ev, in_tok + out_tok)
                 cost = cfg.cost(in_tok, out_tok)

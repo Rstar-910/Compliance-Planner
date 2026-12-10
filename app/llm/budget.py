@@ -14,8 +14,8 @@ concurrent requests. Global spend is persisted to SQLite so a restart doesn't re
 from __future__ import annotations
 
 import asyncio
-import time
 import sqlite3
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -111,7 +111,7 @@ class BudgetLedger:
                     raise BudgetExceeded("total", amount, self.remaining)
                 try:
                     await asyncio.wait_for(self._lock.wait(), left)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     raise BudgetExceeded("total", amount, self.remaining) from None
 
     async def commit(self, res: Reservation, cost: float, input_tokens: int, output_tokens: int,

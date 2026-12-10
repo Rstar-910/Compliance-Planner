@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "respx>=0.21"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "respx>=0.21", "ruff>=0.6"]
 
 [project.scripts]
 ingest = "app.cli:ingest_main"
@@ -37,3 +37,15 @@ include = ["app*", "eval*", "optimize*"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["client/build"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]   # pycodestyle, pyflakes, isort, bugbear, pyupgrade
+
+[tool.ruff.lint.per-file-ignores]
+"eval/build_scenarios.py" = ["E501"]   # scenario data: long text strings
+"tests/**" = ["E501"]                  # fixture data: YAML entries, sample texts, expected messages

@@ -24,13 +24,13 @@ Outputs: config/selected.yaml (model + ordered fallbacks per step) and reports/o
 from __future__ import annotations
 
 import csv
-from datetime import datetime, timezone
 import logging
 import math
 import statistics
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Awaitable, Callable
 
 import yaml
 
@@ -239,7 +239,7 @@ class ModelSearch:
                 pred = self.profile.predict(combo, self.models)
                 if pred < base_cost:
                     options.append((pred, m, combo))
-            for pred, m, combo in sorted(options, key=lambda x: x[0]):
+            for pred, _m, combo in sorted(options, key=lambda x: x[0]):
                 # stage a: dev slice
                 q = self._quota_problem(combo, len(dev))
                 if q:
@@ -310,7 +310,7 @@ def write_selected(path: Path, selection: dict[str, StepSelection], min_quality:
                    chosen: Trial | None, extra: dict) -> None:
     """config/selected.yaml: chosen model per step, fallbacks, and the chosen combination's metrics."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = {"generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    data = {"generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "min_quality": min_quality,
             "steps": {s: v.model for s, v in selection.items()},
             "fallbacks": {s: v.fallbacks for s, v in selection.items() if v.model != SKIP},

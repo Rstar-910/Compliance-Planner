@@ -26,8 +26,8 @@ async def main():
     ap.add_argument("--judges", nargs=2, required=True)
     ap.add_argument("--budget-usd", type=float, default=0.5)
     args = ap.parse_args()
-    scen = {json.loads(l)["id"]: json.loads(l) for l in open(ROOT / "eval/scenarios.jsonl")}
-    rows = [json.loads(l) for l in open(args.answers) if json.loads(l)["ok"]]
+    scen = {json.loads(line)["id"]: json.loads(line) for line in open(ROOT / "eval/scenarios.jsonl")}
+    rows = [json.loads(line) for line in open(args.answers) if json.loads(line)["ok"]]
     s = settings().model_copy(update={"max_queue_wait_s": 300})
     rt = build_runtime(s, ledger=BudgetLedger(args.budget_usd))
     sem = asyncio.Semaphore(3)
@@ -52,10 +52,10 @@ async def main():
         await rt.router.aclose()
     a, b = args.judges
     agree = total = 0
-    for x, y in zip(res[a], res[b]):
+    for x, y in zip(res[a], res[b], strict=False):
         if x is None or y is None:
             continue
-        for u, v in zip(x[1], y[1]):
+        for u, v in zip(x[1], y[1], strict=False):
             total += 1
             agree += u == v
     for j in args.judges:

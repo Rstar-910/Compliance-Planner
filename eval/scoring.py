@@ -87,7 +87,8 @@ def deterministic_checks(scenario: dict, answer: dict, pages: dict) -> dict:
                 ungrounded.add(i["id"])
                 break
     stale = [g for g in scenario.get("stale", [])]
-    stale_claims = sum(1 for i in claims if i["citations"] and all(any(_cites(c, s) for s in stale) for c in i["citations"]))
+    stale_claims = sum(1 for i in claims
+                       if i["citations"] and all(any(_cites(c, s) for s in stale) for c in i["citations"]))
     return {"items": items, "claims": claims, "citation_recall": citation_recall,
             "ungrounded": ungrounded, "stale_claims": stale_claims}
 
@@ -111,7 +112,8 @@ def combine(scenario: dict, det: dict, judge: dict | None) -> dict:
     n_claims = len(claim_ids)
     halluc = len(bad) / n_claims if n_claims else 0.0
     quality = 0.6 * accuracy + 0.2 * det["citation_recall"] + 0.2 * (1 - halluc)
-    return {"judged": judge is not None, "accuracy": round(accuracy, 4), "citation_recall": round(det["citation_recall"], 4),
+    return {"judged": judge is not None, "accuracy": round(accuracy, 4),
+            "citation_recall": round(det["citation_recall"], 4),
             "hallucination_rate": round(halluc, 4), "claims": n_claims, "bad_claims": len(bad),
             "stale_claims": det["stale_claims"], "quality": round(quality, 4)}
 
@@ -127,7 +129,8 @@ def raw_draft_grounding(trace: dict, pages: dict) -> tuple[int, int]:
         ok = False
         for c in it.get("citations") or []:
             lab = labels.get(str(c.get("chunk", "")).strip("[] "))
-            if lab and find_quote(str(c.get("quote", "")), pages.get((lab.get("document", lab.get("doc")), lab["page"]), "")):
+            page = pages.get((lab.get("document", lab.get("doc")), lab["page"]), "") if lab else ""
+            if lab and find_quote(str(c.get("quote", "")), page):
                 ok = True
         bad += 0 if ok else 1
     return total, bad

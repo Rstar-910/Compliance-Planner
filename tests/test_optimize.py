@@ -1,5 +1,4 @@
 """Optimizer search logic on a synthetic model set (quality is a known function of the models)."""
-import pytest
 
 from app.config import Limits, ModelConfig, Price
 from app.llm.types import BudgetExceeded

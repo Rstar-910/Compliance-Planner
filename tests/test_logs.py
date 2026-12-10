@@ -3,12 +3,10 @@ import io
 import logging
 
 import httpx
-import pytest
 
 from app.llm.types import AllModelsFailed, ModelUnavailable, ProviderError
 from app.logs import MASK, RequestFormatter, redact, request_id
-from tests.test_pipeline_api import SCENARIO, FakeLLM, runtime  # noqa: F401  (fixtures below)
-from tests.test_pipeline_api import index, models_yaml  # noqa: F401
+from tests.test_pipeline_api import SCENARIO, FakeLLM, index, models_yaml, runtime  # noqa: F401  (fixtures below)  # noqa: F401
 
 KEY = "gsk_live_1234567890abcdefXYZ"
 
@@ -72,6 +70,6 @@ async def test_log_lines_during_a_request_carry_its_id(index, models_yaml, tmp_p
     finally:
         root.removeHandler(handler)
     assert r.status_code == 200
-    lines = [l for l in stream.getvalue().splitlines() if "trace-me" in l]
-    assert any("planner" in l and "invalid JSON" in l for l in lines)       # from inside the pipeline
-    assert any("POST /v1/plan -> 200" in l for l in lines)                 # the request summary line
+    lines = [line for line in stream.getvalue().splitlines() if "trace-me" in line]
+    assert any("planner" in line and "invalid JSON" in line for line in lines)       # from inside the pipeline
+    assert any("POST /v1/plan -> 200" in line for line in lines)                 # the request summary line
