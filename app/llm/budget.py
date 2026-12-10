@@ -22,6 +22,7 @@ from pathlib import Path
 from app.llm.types import BudgetExceeded
 
 _EPS = 1e-12
+_WAIT_MARGIN_S = 1.0   # stop waiting for reservations this long before the deadline: a clear 402, not a 504
 
 
 @dataclass
@@ -105,7 +106,7 @@ class BudgetLedger:
                     req.reserved_usd += amount
                     self.reserved_usd += amount
                     return Reservation(amount, req)
-                left = None if req.deadline is None else req.deadline - time.monotonic()
+                left = None if req.deadline is None else req.deadline - time.monotonic() - _WAIT_MARGIN_S
                 money_exists = self.total_usd is not None and amount <= self.total_usd - self.spent_usd + _EPS
                 if not (money_exists and self.reserved_usd > 0 and left is not None and left > 0):
                     raise BudgetExceeded("total", amount, self.remaining)

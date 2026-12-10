@@ -175,9 +175,12 @@ class LLMRouter:
                 if waits[cfg.id] < left and (result := await attempt(cfg, left)):
                     return result
 
-        if errors and all(isinstance(e, BudgetExceeded) for _, e in errors):
+        # Models skipped without a call (circuit open, no API key) were never tried. If every model
+        # that was tried refused on budget, this is a budget error (402), not an upstream one (502).
+        tried = [e for _, e in errors if not isinstance(e, (CircuitOpen, ModelUnavailable))]
+        if tried and all(isinstance(e, BudgetExceeded) for e in tried):
             # Surface the clearest budget error (smallest shortfall) to the caller.
-            raise min((e for _, e in errors), key=lambda e: e.needed - e.remaining)
+            raise min(tried, key=lambda e: e.needed - e.remaining)
         raise AllModelsFailed(step, errors, retry_after=retry_after)
 
     @staticmethod

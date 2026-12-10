@@ -106,8 +106,8 @@ class AllModelsFailed(Exception):
         kinds = {getattr(e, "kind", "budget" if isinstance(e, BudgetExceeded) else "error") for _, e in errors}
         if "quota_exhausted" in kinds and kinds <= {"quota_exhausted", "rate_limited", "unavailable", "circuit_open"}:
             self.kind = "quota_exhausted"
-        elif kinds and kinds <= {"budget"}:
-            self.kind = "budget_exceeded"
+        elif "budget" in kinds and kinds <= {"budget", "unavailable", "circuit_open"}:
+            self.kind = "budget_exceeded"   # every model actually tried refused on budget
         elif kinds and kinds <= {"unavailable"}:
             self.kind = "no_model"   # no usable model at all (e.g. every API key missing)
         elif kinds and kinds <= {"rate_limited", "unavailable", "circuit_open"}:

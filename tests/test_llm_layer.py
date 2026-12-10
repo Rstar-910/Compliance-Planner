@@ -379,8 +379,8 @@ async def test_ledger_wait_gives_up_at_the_deadline():
     await ledger.reserve(0.9, RequestBudget(None))           # never settles
     t0 = time.monotonic()
     with pytest.raises(BudgetExceeded):
-        await ledger.reserve(0.5, RequestBudget(None, deadline=time.monotonic() + 0.2))
-    assert 0.15 < time.monotonic() - t0 < 0.5
+        await ledger.reserve(0.5, RequestBudget(None, deadline=time.monotonic() + 1.3))
+    assert 0.2 < time.monotonic() - t0 < 0.6        # gives up 1 s before the deadline (a 402, not a 504)
 
 
 async def test_limiter_serves_earliest_deadline_first():
@@ -400,3 +400,14 @@ async def test_limiter_serves_earliest_deadline_first():
     assert lim.estimated_wait(1, now + 10) < lim.estimated_wait(1, now + 100)
     await asyncio.gather(late, early)
     assert order == ["request in progress", "new request"]   # arrived later, served first
+
+
+async def test_budget_refusal_with_skipped_models_is_a_budget_error_not_upstream():
+    # found against the live chaos server: one model's circuit open, the others refusing on budget
+    # used to surface as AllModelsFailed (HTTP 502) instead of BudgetExceeded (HTTP 402)
+    r, _ = router([mk("down"), mk("pricey", price_in=1e6, price_out=1e6)],
+                  {"down": [ProviderError("503", 503)], "pricey": ["ok"]}, breaker_failures=1)
+    with pytest.raises(AllModelsFailed):
+        await r.chat("s", ["down"], REQ, RequestBudget(None))        # opens "down"'s breaker
+    with pytest.raises(BudgetExceeded):
+        await r.chat("s", ["down", "pricey"], REQ, RequestBudget(cap_usd=1e-6))

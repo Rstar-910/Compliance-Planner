@@ -41,8 +41,9 @@ def write_report():
     yield
     out = ROOT / "reports/loadtest.json"
     out.parent.mkdir(exist_ok=True)
+    old = json.loads(out.read_text()).get("tests", {}) if out.exists() else {}   # a partial run updates, not erases
     out.write_text(json.dumps({"window_s": WINDOW, "note": "1 s window stands in for a provider minute",
-                               "tests": RESULTS}, indent=2) + "\n")
+                               "tests": {**old, **RESULTS}}, indent=2) + "\n")
 
 
 @pytest.fixture(scope="module")
@@ -236,3 +237,32 @@ async def test_more_load_than_capacity_gets_429_not_5xx(index, tmp_path):
     RESULTS["over_capacity"] = {"requests": 20, "request_timeout_s": 3.0, "limit_per_window": 3,
                                 "statuses": st, "retry_after_values": retry_after,
                                 "peak_requests_per_window": provider.peak("a")[0], **totals_match(rt, responses)}
+
+
+async def test_waiting_for_budget_ends_in_402_before_the_request_times_out(index, tmp_path):
+    # One request's slow draft holds a worst-case reservation (~$0.012) of a $0.014 budget for 2.5 s.
+    # The other request has the money "on paper" once that settles, so it waits - but not past its
+    # deadline: it must get a clean 402 a little before the 3 s timeout, never a 504.
+    class SlowDraft(Provider):
+        async def __call__(self, http, cfg, req):
+            if "Excerpts:" in req.messages[-1]["content"] and not getattr(self, "slowed", False):
+                self.slowed = True
+                await asyncio.sleep(2.5)
+            return await super().__call__(http, cfg, req)
+    provider = SlowDraft(latency=0.0)
+    app, rt = make_app(index, tmp_path, provider, [("a", 1000, 10**8, 1.0, 30)], total=0.014, request_timeout=3.0)
+    t0, took = time.monotonic(), {}
+
+    async def timed(c, i):
+        r = await c.post("/v1/plan", json={"scenario": f"A broker wants to offer API algo trading, case {i}."})
+        took[r.status_code] = time.monotonic() - t0
+        return r
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t", timeout=30) as c:
+            responses = await asyncio.gather(timed(c, 0), timed(c, 1))
+    st = statuses(responses)
+    assert st == {"200": 1, "402": 1}, st
+    assert 1.7 < took[402] < 2.4          # waited, then gave up 1 s before the 3 s deadline
+    assert rt.ledger.snapshot()["spent_usd"] <= 0.014
+    RESULTS["budget_wait_deadline"] = {"statuses": st, "seconds_to_402": round(took[402], 2),
+                                       **totals_match(rt, responses)}
