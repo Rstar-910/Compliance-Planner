@@ -276,7 +276,66 @@ add("U05", "A client already changed his whitelisted static IP on Monday because
     ])
 
 
+# ---------------------------------------------------------------- answer-key audit (2026-12-10)
+# Every key point was ranked against all pages (BM25 + embeddings); pages from related documents that
+# rank high were read, and those that state the same rule were added as acceptable citations.
+# Doc 11 consolidates docs 03 (sec 8.3.2), 05 (sec 8.4-8.9) and 06 (sec 15), so the same rule is often
+# on a page of each. Doc 10 (superseded) is never added. Pages that are merely on-topic were rejected.
+AUDIT_EXTRA = {
+    # (scenario, point no.): [(doc, page), ...]   reason
+    ("S01", 1): [("03", 6)],                       # e: access only via API key + static IP whitelisted by broker
+    ("S01", 2): [("03", 6)],                       # e: "open APIs are not permitted"
+    ("S01", 3): [("03", 6)],                       # c: OAuth-based authentication only
+    ("S01", 4): [("01", 2), ("11", 40)],           # SEBI: registered "only if they cross" the OPS threshold
+    ("S01", 5): [("11", 45), ("03", 4)],           # "beyond 10 OPS ... register the algos"; C.2 via broker
+    ("S02", 1): [("09", 2), ("05", 15)],           # FAQ 4 / annexure: RA registration + research report
+    ("S02", 2): [("03", 4)],                       # E.1 all algo providers must be empanelled
+    ("S02", 3): [("03", 6)],                       # I.h hosted on brokers' cloud servers (OCR-recovered)
+    ("S02", 5): [("11", 52), ("11", 19), ("11", 18)],  # fresh registration on any logic change (current doc)
+    ("S02", 6): [("05", 8), ("11", 15), ("11", 58)],   # renew RA certificate or "Deemed Surrendered"
+    ("S03", 1): [("03", 6)],                       # open APIs not permitted; unique vendor-client key
+    ("S03", 2): [("03", 4)],                       # all algo providers must be empanelled
+    ("S03", 3): [("11", 40)],                      # broker principal, algo provider agent
+    ("S04", 3): [("11", 52)],                      # TM responsible for orders placed through any algo
+    ("S05", 1): [("09", 3)],                       # FAQ 6: static IP only for tech-savvy investors
+    ("S06", 2): [("03", 4)],                       # offering algos to others = algo provider -> empanelled
+    ("S07", 1): [("09", 3)],                       # FAQ 11 (in force): market orders not permitted
+    ("S07", 2): [("09", 3), ("11", 40)],           # IOC and market orders not allowed for algos
+    ("S08", 1): [("09", 3)],                       # FAQ 11: market / IOC not allowed
+    ("S08", 2): [("05", 14)],                      # commodity: must not take liquidity away
+    ("S09", 4): [("11", 57)],                      # half-yearly VAPT from CERT-In empanelled auditor
+    ("S12", 2): [("01", 5), ("05", 2)],            # execution algos registered on a fast track
+    ("S13", 1): [("05", 7)],                       # undertaking: changes post registration -> re-registration
+    ("S15", 1): [("11", 6)],                       # member shall not match its own clients' orders
+    ("S15", 2): [("11", 6)],                       # ... and shall route them to the exchange
+    ("S18", 1): [("05", 9)],                       # Client Direct API / Member Frontend for Retail Algo
+    ("S18", 2): [("11", 68)],                      # current 13th-digit table (444444444444)
+    ("S19", 1): [("15", 60)],                      # MITC: fee limit Rs 1,51,000 per family per year
+    ("S20", 1): [("03", 4)],                       # C.2 register through the broker
+    ("S20", 2): [("03", 5)],                       # exchanges issue tagging for registered algo orders
+    ("S20", 3): [("05", 3)],                       # tech-savvy category: disclose PAN and UCC
+    ("S20", 4): [("11", 61), ("05", 8)],           # document lists: auditor certificate, RMS/product write-up
+    ("S20", 5): [("03", 4)],                       # client must inform broker of algo changes
+    ("U01", 1): [("15", 60)],                      # fee limit Rs 1,51,000 per family per year
+    ("U01", 2): [("05", 12)],                      # brokers and algo providers may share charges
+    ("U02", 1): [("11", 52), ("11", 18), ("11", 19)],  # fresh registration on any logic change
+    ("U03", 2): [("11", 40)],                      # broker principal, algo provider agent
+}
+
+
+def apply_audit() -> None:
+    by_id = {s["id"]: s for s in S}
+    for (sid, n), cites in AUDIT_EXTRA.items():
+        point = by_id[sid]["must_include"][n - 1]
+        for d, pg in cites:
+            c = {"document": DOCS[d], "page": pg}
+            assert c not in by_id[sid]["stale"], (sid, n, c)
+            if c not in point["citations"]:
+                point["citations"].append(c)
+
+
 def main():
+    apply_audit()
     out = Path(__file__).with_name("scenarios.jsonl")
     with open(out, "w") as f:
         for s in S:
