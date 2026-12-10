@@ -87,6 +87,30 @@ def quote_context(quote: str, page: str, chars: int = 200) -> str:
     return ("..." if start else "") + text[start:end] + ("..." if end < len(text) else "")
 
 
+_CLAUSE_START = re.compile(r"^\s*[\(\[]?\d+(\.\d+)*[.)\]]?")
+
+
+def extend_heading(span: str, page: str, max_words: int = 40) -> str:
+    """A quote that is only a heading or clause title ("2.2.5.3. Addition of segment/ Version change") shows
+    no rule. Extend it with the text that follows it on the page (verbatim, contiguous), up to
+    `max_words`; trim_citations later keeps the 25 words that best match the claim."""
+    words = span.split()
+    alpha = [w for w in words if w[:1].isalpha()]
+    title_case = bool(alpha) and sum(w[0].isupper() for w in alpha) >= 0.5 * len(alpha)
+    # a clause number at the start, or a short Title Case phrase - not any quote without a full stop
+    # (models often quote rule fragments such as "Brokers shall keep audit logs")
+    heading_like = len(words) <= 10 and (bool(_CLAUSE_START.match(span))
+                                         or (title_case and not span.rstrip().endswith((".", ";", ":"))))
+    if not heading_like:
+        return span
+    text = _display(page)
+    i = text.find(_display(span))
+    if i < 0:
+        return span
+    longer = " ".join(text[i:].split()[:max_words])
+    return longer if len(longer.split()) > len(words) else span
+
+
 def trim_citations(items: list[dict], stats: dict) -> None:
     """Cut quotes over MAX_QUOTE_WORDS for the response, in place. Runs after the LLM support check,
     so that check judges the full quote; the response still only shows <= 25 verbatim words."""
@@ -155,6 +179,10 @@ def check_citations(items: list[dict], labels: dict, page_text, stats: dict, doc
                 stats["bad_quotes"] += 1
                 continue
             r, span = found
+            longer = extend_heading(span, page_text(r.chunk.document, r.chunk.page))
+            if longer != span:
+                span = longer
+                stats["headings_extended"] = stats.get("headings_extended", 0) + 1
             c = {"document": r.chunk.document, "page": r.chunk.page, "quote": span}
             if getattr(r, "status", "") == "superseded":
                 moved = redirect(r, span)

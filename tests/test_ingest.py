@@ -202,3 +202,17 @@ def test_quote_context_shows_the_rule_under_a_heading():
     ctx = quote_context("9.3. Addition of segment/ Version change", page, chars=60)
     assert "requires re-registration" in ctx and ctx.startswith("...") and "10. Other" not in ctx
     assert quote_context("text that is not on the page at all", page) == ""
+
+
+def test_heading_quotes_are_extended_with_the_rule_below():
+    from app.pipeline.verify import extend_heading, find_quote
+    page = ("2.2.5. Changes requiring re-registration\n2.2.5.3.Addition of segment/ Version change\nAny addition of a "
+            "segment or a change of API version requires fresh registration of each algo with the Exchange.")
+    out = extend_heading("2.2.5.3.Addition of segment/ Version change", page)
+    assert "requires fresh registration" in out and find_quote(out, page)              # still verbatim on the page
+    rule = "Algo orders with order type as Market Order are not permitted for retail clients."
+    assert extend_heading(rule, rule + " More text follows here.") == rule              # a sentence is left alone
+    assert extend_heading("Brokers shall keep audit logs", page + " Brokers shall keep audit logs of orders.") \
+        == "Brokers shall keep audit logs"                                               # a rule fragment too
+    assert "re-registration" in extend_heading("Changes Requiring Re-registration",
+                                               "Changes Requiring Re-registration\nAny change needs re-registration.")
