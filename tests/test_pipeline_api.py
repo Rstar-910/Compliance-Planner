@@ -317,3 +317,17 @@ async def test_llm_check_sees_full_quotes_and_the_response_shows_at_most_25_word
     shown = [c["quote"] for i in out["plan"] + out["not_allowed"] for c in i["citations"]]
     assert shown and max(len(q.split()) for q in shown) <= 25                          # shown trimmed
     assert out["usage"]["verification"]["quotes_trimmed"] > 0
+
+
+def test_document_legend_is_newest_first_with_dates_and_relations(index):
+    from app.pipeline.prompts import format_excerpts
+    from app.retrieve import Retriever
+    got = Retriever(index, max_chunks=24).search(["RA call recordings institutional investors",
+                                                   "research analyst master circular records"])
+    text, _ = format_excerpts(got, index.authority_order, index.as_of, index.registry)
+    legend = text.split("\n\nExcerpts:")[0]
+    order = [line.split(" = ")[0] for line in legend.splitlines() if line.startswith("D")]
+    assert "D14" in order and "D15" in order and order.index("D14") < order.index("D15")   # Oct 2026 above Feb 2026
+    d14 = next(line for line in legend.splitlines() if line.startswith("D14"))
+    assert "in force from 2026-11-09" in d14 and "replaces D13" in d14
+    assert "never by their number" in legend

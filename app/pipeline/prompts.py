@@ -50,6 +50,8 @@ Rules:
 and within the same
    type the later document in force wins. Say in "why" which document you relied on and which it replaces.
    Never cite a document marked superseded as the current rule; treat status "uncertain" with care.
+   If excerpts disagree, name both and say which one is newer by the in-force dates in the Documents list
+   (never judge by document number), then follow the newer document in force.
 4. Be thorough and specific. Include EVERY requirement in the excerpts that applies to the scenario:
    registrations/empanelment, exchange approvals, thresholds and numbers (e.g. orders per second, fees,
    deadlines), technical controls (API keys, static IP, authentication), hosting, order tagging,
@@ -71,25 +73,47 @@ Return ONLY a JSON object:
  "open_questions": [{"question": "...", "why_unclear": "..."}]}"""
 
 
+def _dno(file: str) -> str:
+    return f"D{file.split('_')[0]}"
+
+
 def format_excerpts(retrieved, authority_order: list[str] | None = None,
-                    as_of=None) -> tuple[str, dict[str, object]]:
+                    as_of=None, registry: dict | None = None) -> tuple[str, dict[str, object]]:
     """Render retrieved chunks as [C1]..[Cn]; return text and the label->Retrieved map.
-    Document details (name, issuer, date, status) are listed once in a legend to save tokens."""
+
+    Document details are listed once in a legend, NEWEST IN FORCE FIRST, with issue date, in-force date,
+    status and the relations both ways (replaces / replaced by, amends / amended by). Models compared
+    documents by number or by excerpt order and got precedence wrong (e.g. took the Feb 2026 master
+    circular as newer than the Oct 2026 regulations); explicit dates and relations prevent that."""
+    registry = registry or {}
     docs: dict[str, str] = {}
-    legend, lines, labels = [], [], {}
+    entries = []
     for r in retrieved:
         d = r.chunk.document
-        if d not in docs:
-            docs[d] = f"D{d.split('_')[0]}"
-            status = r.status + (f", replaced by {r.replaced_by}" if r.replaced_by else "")
-            if r.amended_by:
-                docs_by = [f"D{x.split('_')[0]}" for x in r.amended_by if x[:2].isdigit()]
-                if docs_by:
-                    status += ", amended by " + ", ".join(docs_by)
-                if "any_circular" in r.amended_by:
-                    status += ", circulars prevail over it"
-            kind = f"{r.issuer} {r.doc_type}".strip() if r.doc_type else r.issuer
-            legend.append(f"{docs[d]} = {d} ({kind}, {r.date}, {status})")
+        if d in docs:
+            continue
+        docs[d] = _dno(d)
+        meta = registry.get(d, {})
+        in_force = str(meta.get("in_force_from") or r.date)
+        parts = [f"{r.issuer} {r.doc_type}".strip() if r.doc_type else r.issuer, f"issued {r.date}"]
+        if in_force != str(r.date):
+            parts.append(f"in force from {in_force}")
+        docs_by = [_dno(x) for x in r.amended_by if x[:2].isdigit()]
+        status = ("amended in part by " + ", ".join(docs_by)) if docs_by else r.status.replace("_", " ")
+        if r.replaced_by:
+            status += f": replaced by {_dno(r.replaced_by)}"
+        parts.append(status)
+        replaces = [_dno(f) for f, m in registry.items() if m.get("replaced_by") == d]
+        amends = [_dno(f) for f, m in registry.items() if d in (m.get("amended_by") or [])]
+        if replaces:
+            parts.append("replaces " + ", ".join(replaces))
+        if amends:
+            parts.append("amends " + ", ".join(amends))
+        if "any_circular" in r.amended_by:
+            parts.append("circulars prevail over it")
+        entries.append((in_force, f"{docs[d]} = {d} ({'; '.join(parts)})"))
+    legend = [line for _, line in sorted(entries, key=lambda e: e[0], reverse=True)]
+    lines, labels = [], {}
     for n, r in enumerate(retrieved, 1):
         label = f"C{n}"
         labels[label] = r
@@ -97,7 +121,8 @@ def format_excerpts(retrieved, authority_order: list[str] | None = None,
     head = f"Answer as of {as_of}: statuses below are the rules in force on that date.\n" if as_of else ""
     head += f"Authority order (highest first): {' > '.join(authority_order)}\n" if authority_order else ""
     head += "\n" if head else ""
-    return head + "Documents:\n" + "\n".join(legend) + "\n\nExcerpts:\n" + "\n\n".join(lines), labels
+    return (head + "Documents (newest in force first; compare documents by these dates, never by their number "
+            "or the order of excerpts):\n" + "\n".join(legend) + "\n\nExcerpts:\n" + "\n\n".join(lines)), labels
 
 
 def draft_user(scenario: str, analysis: dict, excerpts: str) -> str:
