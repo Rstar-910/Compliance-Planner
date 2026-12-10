@@ -18,7 +18,9 @@ judge:
 retrieval:
   max_chunks: 24          # excerpts shown to the drafting model
   top_per_query: 30       # candidates per query per retriever before fusion
-  per_page: 3             # at most this many chunks from one page
+  per_page: 1             # at most this many chunks from one page. Measured (eval.retrieval_bench, same
+                          # token cost): 1 -> 85.9% / 88.5% gold-page recall on two query sets, 3 -> 82.1% /
+                          # 80.8%; same-page chunks were most near-duplicates. Re-measure after a reranker.
   neighbors: 0            # adjacent same-page chunks of top hits (measured: no recall gain, more tokens)
   superseded_weight: 0.5  # score multiplier for documents marked superseded (data/supersession.yaml)
   uncertain_weight: 0.8   # score multiplier for documents marked uncertain (e.g. doc 16, a redline draft)
