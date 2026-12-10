@@ -5,9 +5,13 @@
 For each model in the chain (primary first, then fallbacks):
   - skip it if its circuit breaker is open or its API key is missing;
   - reserve the worst-case cost (BudgetExceeded -> try the next, presumably cheaper, model);
-  - wait for a rate-limit slot (if the wait is too long, fall back instead of queueing);
+  - wait for a rate-limit slot: up to max_queue_wait_s on each model in order, so a busy preferred
+    model falls back to the next one quickly;
   - call with a timeout; retry transient errors with exponential backoff + full jitter,
     honouring Retry-After; non-retryable errors (400/401) go straight to the next model.
+If every usable model is only busy (rate-limited) and the request has a deadline, queue on the
+model whose queue frees up first, as long as that is before the deadline (minus a margin). Only
+if no wait fits does the request fail as rate_limited, with the expected wait as retry_after.
 If every model fails, raise AllModelsFailed whose `.kind` drives the HTTP status.
 """
 from __future__ import annotations
@@ -77,6 +81,7 @@ class RetryPolicy:
     max_delay_s: float = 8.0
     max_retry_after_s: float = 20.0   # a longer Retry-After -> fall back instead of waiting
     max_queue_wait_s: float = 30.0    # longer wait for a rate-limit slot -> fall back
+    deadline_margin_s: float = 10.0   # when queueing to the deadline, leave this long for the call
 
     def backoff(self, attempt: int) -> float:
         return random.uniform(0, min(self.max_delay_s, self.base_delay_s * 2 ** attempt))
@@ -135,28 +140,53 @@ class LLMRouter:
     async def chat(self, step: str, chain: list[str], req: ChatRequest, budget: RequestBudget) -> ChatResult:
         errors: list[tuple[str, BaseException]] = []
         attempts: list[str] = []
-        for model_id in chain:
-            cfg = self.models.get(model_id)
-            if cfg is None:
-                continue
+        busy: list[ModelConfig] = []      # models that had no rate-limit slot within max_queue_wait_s
+
+        async def attempt(cfg: ModelConfig, max_wait: float) -> ChatResult | None:
             try:
-                result = await self._try_model(step, cfg, req, budget, attempts)
+                result = await self._try_model(step, cfg, req, budget, attempts, max_wait)
                 result.attempts = attempts
                 return result
             except BudgetExceeded as e:
-                attempts.append(f"{model_id}:budget")
-                errors.append((model_id, e))
+                attempts.append(f"{cfg.id}:budget")
+                errors.append((cfg.id, e))
             except LLMError as e:
-                attempts.append(f"{model_id}:{e.kind}")
-                errors.append((model_id, e))
-                log.warning("step=%s model=%s failed: %s", step, model_id, e)
+                attempts.append(f"{cfg.id}:{e.kind}")
+                errors.append((cfg.id, e))
+                if isinstance(e, QueueTimeout):
+                    busy.append(cfg)
+                log.warning("step=%s model=%s failed: %s", step, cfg.id, e)
+            return None
+
+        for model_id in chain:
+            cfg = self.models.get(model_id)
+            if cfg is not None and (result := await attempt(cfg, self.policy.max_queue_wait_s)):
+                return result
+
+        # Every model was busy or failed. Queue on the busy model that frees up first, if it would
+        # start before the request's deadline; otherwise fail now as rate_limited (HTTP 429).
+        retry_after = None
+        if busy:
+            waits = {c.id: self.limiters[c.id].estimated_wait(self._tokens(c, req)) for c in busy}
+            cfg = min(busy, key=lambda c: waits[c.id])
+            retry_after = waits[cfg.id]
+            if budget.deadline is not None and self.breakers[cfg.id].allow():
+                left = budget.deadline - time.monotonic() - self.policy.deadline_margin_s
+                if waits[cfg.id] < left and (result := await attempt(cfg, left)):
+                    return result
+
         if errors and all(isinstance(e, BudgetExceeded) for _, e in errors):
             # Surface the clearest budget error (smallest shortfall) to the caller.
             raise min((e for _, e in errors), key=lambda e: e.needed - e.remaining)
-        raise AllModelsFailed(step, errors)
+        raise AllModelsFailed(step, errors, retry_after=retry_after)
+
+    @staticmethod
+    def _tokens(cfg: ModelConfig, req: ChatRequest) -> int:
+        """Tokens a call reserves in the rate limiter: estimated input + its output cap."""
+        return req.estimate_input_tokens() + min(req.max_tokens, cfg.max_output_tokens)
 
     async def _try_model(self, step: str, cfg: ModelConfig, req: ChatRequest,
-                         budget: RequestBudget, attempts: list[str]) -> ChatResult:
+                         budget: RequestBudget, attempts: list[str], max_wait: float) -> ChatResult:
         if not cfg.available:
             raise ModelUnavailable(f"{cfg.id}: env var {cfg.api_key_env} not set")
         if not self.breakers[cfg.id].allow():
@@ -183,13 +213,13 @@ class LLMRouter:
                 limiter = self.limiters[cfg.id]
                 if limiter.daily_blocked(est_in + max_out):
                     raise DailyQuotaExceeded(f"{cfg.id}: daily token quota exhausted")
-                if limiter.estimated_wait(est_in + max_out) > self.policy.max_queue_wait_s:
-                    # e.g. paused by a long Retry-After: fall back now instead of queueing.
-                    raise QueueTimeout(f"{cfg.id}: rate-limited for longer than {self.policy.max_queue_wait_s}s")
+                if limiter.estimated_wait(est_in + max_out) > max_wait:
+                    # e.g. a long queue or a long Retry-After pause: try another model instead.
+                    raise QueueTimeout(f"{cfg.id}: no rate-limit slot within {max_wait:.0f}s")
                 try:
-                    ev = await asyncio.wait_for(limiter.acquire(est_in + max_out), self.policy.max_queue_wait_s)
+                    ev = await asyncio.wait_for(limiter.acquire(est_in + max_out), max_wait)
                 except asyncio.TimeoutError:
-                    raise QueueTimeout(f"{cfg.id}: no rate-limit slot within {self.policy.max_queue_wait_s}s")
+                    raise QueueTimeout(f"{cfg.id}: no rate-limit slot within {max_wait:.0f}s")
                 t0 = time.perf_counter()
                 sent = True
                 try:

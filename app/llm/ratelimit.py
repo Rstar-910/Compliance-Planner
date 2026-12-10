@@ -4,6 +4,9 @@ Sliding window over the last `window_s` seconds. Callers reserve an *estimated* 
 before the call and reconcile it with the real count afterwards. Waiters are served in
 FIFO order (asyncio.Lock is fair), so a burst of 25+ requests is smoothed into the
 configured limits instead of tripping provider 429s.
+
+estimated_wait() includes the callers already queued, so the router can tell whether a new call
+would start before its request's deadline (and answer 429 with a real Retry-After if not).
 """
 from __future__ import annotations
 
@@ -34,6 +37,7 @@ class RateLimiter:
         self._lock = asyncio.Lock()
         self._paused_until = 0.0
         self.pause_reason = ""
+        self._queued: list[int] = []          # token estimates of callers waiting in acquire()
 
     def _prune(self, now: float) -> None:
         while self._events and now - self._events[0].t >= self.window_s:
@@ -78,21 +82,51 @@ class RateLimiter:
 
     async def acquire(self, tokens: int) -> _Event:
         """Block until the call fits in both windows; returns a handle for reconcile()."""
-        async with self._lock:  # holding the lock while sleeping keeps strict FIFO order
-            while True:
-                now = self._clock()
-                wait = self._wait_time(now, tokens)
-                if wait <= 0:
-                    ev = _Event(now, tokens)
-                    self._events.append(ev)
-                    if self.tpd is not None:
-                        self._day.append(ev)
-                    return ev
-                await asyncio.sleep(min(wait, 5.0) + 0.001)
+        self._queued.append(tokens)
+        try:
+            async with self._lock:  # holding the lock while sleeping keeps strict FIFO order
+                while True:
+                    now = self._clock()
+                    wait = self._wait_time(now, tokens)
+                    if wait <= 0:
+                        ev = _Event(now, tokens)
+                        self._events.append(ev)
+                        if self.tpd is not None:
+                            self._day.append(ev)
+                        return ev
+                    await asyncio.sleep(min(wait, 5.0) + 0.001)
+        finally:
+            self._queued.remove(tokens)
 
     def estimated_wait(self, tokens: int) -> float:
-        """Lower bound on how long a new caller would wait (ignores callers already queued)."""
-        return max(0.0, self._wait_time(self._clock(), tokens))
+        """Seconds until a new call of `tokens` would start, counting the callers queued ahead of
+        it (FIFO), a provider pause and the daily token cap."""
+        now = self._clock()
+        self._prune(now)
+        t = max(now, self._paused_until)
+        sim = [(e.t, e.tokens) for e in self._events]
+        for tok in [*self._queued, tokens]:
+            t = self._earliest_fit(sim, t, tok)
+            sim.append((t, tok))
+        return max(t - now, self._wait_time(now, tokens))
+
+    def _earliest_fit(self, sim: list[tuple[float, int]], t: float, tokens: int) -> float:
+        """Earliest time >= t at which a call fits both windows, given simulated events."""
+        while True:
+            live = [(et, tk) for et, tk in sim if t - et < self.window_s]
+            used = sum(tk for _, tk in live)
+            if len(live) < self.rpm and (used + tokens <= self.tpm or not live):
+                return t
+            if len(live) >= self.rpm:
+                nxt = live[len(live) - self.rpm][0] + self.window_s
+            else:
+                need, freed, nxt = used + tokens - self.tpm, 0, live[-1][0] + self.window_s
+                for et, tk in live:
+                    freed += tk
+                    if freed >= need:
+                        nxt = et + self.window_s
+                        break
+            t = max(t + 1e-6, nxt)
 
     def reconcile(self, ev: _Event, actual_tokens: int) -> None:
         ev.tokens = actual_tokens

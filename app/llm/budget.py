@@ -38,6 +38,7 @@ class CallRecord:
 class RequestBudget:
     """Per-request accumulator. Owned by one request; mutated only via the ledger lock."""
     cap_usd: float | None
+    deadline: float | None = None     # time.monotonic() by which the request must finish (API calls)
     spent_usd: float = 0.0
     reserved_usd: float = 0.0
     input_tokens: int = 0

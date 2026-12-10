@@ -310,3 +310,44 @@ async def test_provider_json_rejection_retries_without_json_mode():
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     assert await call_openai(client, mk("a"), REQ) == ('{"a": 1}', 3, 2)
     assert len(bodies) == 2 and "response_format" not in bodies[1]
+
+
+# ---------------------------------------------------------------- waiting for capacity
+SHORT = RetryPolicy(max_attempts=1, base_delay_s=0.001, max_delay_s=0.01, max_queue_wait_s=0.05,
+                    deadline_margin_s=0.05)
+
+
+async def test_wait_estimate_counts_callers_already_queued():
+    lim = RateLimiter(rpm=2, tpm=10**9, window_s=1.0)
+    await lim.acquire(1)
+    await lim.acquire(1)
+    assert 0.9 < lim.estimated_wait(1) <= 1.0          # window full: next slot in ~1 s
+    waiting = [asyncio.create_task(lim.acquire(1)) for _ in range(2)]
+    await asyncio.sleep(0.01)
+    assert 1.9 < lim.estimated_wait(1) <= 2.0          # two callers ahead take the 1 s slots
+    for t in waiting:
+        t.cancel()
+    await asyncio.gather(*waiting, return_exceptions=True)
+    assert 0.8 < lim.estimated_wait(1) <= 1.0          # cancelled callers leave the queue
+
+
+async def test_busy_models_queue_until_the_deadline_instead_of_429():
+    r, fake = router([mk("a", rpm=1), mk("b", rpm=1)], {"a": ["ok"], "b": ["ok"]}, limiter_window_s=0.4)
+    r.policy = SHORT
+    for m in ("a", "b"):                                 # both models used up for this window
+        await r.chat("s", [m], REQ, RequestBudget(None))
+    t0 = time.monotonic()
+    res = await r.chat("s", ["a", "b"], REQ, RequestBudget(None, deadline=time.monotonic() + 2))
+    assert res.model_id in ("a", "b") and 0.3 < time.monotonic() - t0 < 1.0
+
+
+async def test_no_deadline_or_no_time_left_fails_fast_with_retry_after():
+    r, _ = router([mk("a", rpm=1)], {"a": ["ok"]}, limiter_window_s=0.4)
+    r.policy = SHORT
+    await r.chat("s", ["a"], REQ, RequestBudget(None))
+    for budget in (RequestBudget(None), RequestBudget(None, deadline=time.monotonic() + 0.2)):
+        t0 = time.monotonic()
+        with pytest.raises(AllModelsFailed) as e:
+            await r.chat("s", ["a"], REQ, budget)
+        assert e.value.kind == "rate_limited" and 0.2 < e.value.retry_after <= 0.4
+        assert time.monotonic() - t0 < 0.2              # did not sit in the queue

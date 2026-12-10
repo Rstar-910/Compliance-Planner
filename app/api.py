@@ -21,7 +21,9 @@ import asyncio
 import csv
 import json
 import logging
+import math
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -157,7 +159,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         rt: Runtime = app.state.rt
         server_cap = rt.settings.per_request_cap_usd
         cap = min(req.max_cost_usd, server_cap) if req.max_cost_usd else server_cap
-        budget = RequestBudget(cap_usd=cap)
+        budget = RequestBudget(cap_usd=cap, deadline=time.monotonic() + rt.settings.request_timeout_s)
         try:
             async with app.state.inflight:
                 return await asyncio.wait_for(rt.planner.plan(req.scenario, budget),
@@ -169,8 +171,10 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             if e.kind == "budget_exceeded":
                 return error(402, "budget_exceeded", str(e))
             if e.kind in ("rate_limited", "quota_exhausted"):
-                return error(429, "rate_limited", "all configured models are rate-limited; retry later",
-                             headers={"Retry-After": "10"})
+                wait = math.ceil(e.retry_after) if e.retry_after else 10
+                return error(429, "rate_limited", "all configured models are at their rate limits and none "
+                             f"would have capacity before the {rt.settings.request_timeout_s:.0f}s request timeout",
+                             headers={"Retry-After": str(max(1, wait))})
             if e.kind == "upstream_timeout":
                 return error(504, "upstream_timeout", "model providers timed out after retries and fallback")
             if e.kind == "no_model":

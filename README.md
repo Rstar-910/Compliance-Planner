@@ -187,6 +187,10 @@ It is data, not prompt text, so adding an amending document is a data change onl
 - **Rate limits:**
   - Each model has a client-side sliding window on requests and tokens per minute, from its `limits`. Waiters are served first come, first served.
   - On a provider 429 the model is paused for its `Retry-After`. If the expected wait is too long, the call falls back to the next model at once.
+  - **Waiting for capacity:**
+    - If a model in the step's chain can start within `LLM_MAX_QUEUE_WAIT_S` (30 s), the best one in fallback order is used.
+    - If every model is busy, the call queues on the model whose queue frees up first, as long as it would start before the request's deadline (`REQUEST_TIMEOUT_S`, minus 10 s). Wait estimates count the callers already queued.
+    - Only when no wait fits does the request get **HTTP 429**, and its `Retry-After` header is the expected wait.
 - **Retries and fallback:**
   - Every call has a timeout.
   - 429, 5xx and timeouts are retried with exponential backoff and jitter, then fall back to the next model in the step's chain.

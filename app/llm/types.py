@@ -99,9 +99,10 @@ class BudgetExceeded(Exception):
 class AllModelsFailed(Exception):
     """Every model in a step's chain failed. `kind` summarises why (for HTTP mapping)."""
 
-    def __init__(self, step: str, errors: list[tuple[str, BaseException]]):
+    def __init__(self, step: str, errors: list[tuple[str, BaseException]], retry_after: float | None = None):
         self.step = step
         self.errors = errors
+        self.retry_after = retry_after   # seconds until a model would have capacity (rate_limited)
         kinds = {getattr(e, "kind", "budget" if isinstance(e, BudgetExceeded) else "error") for _, e in errors}
         if "quota_exhausted" in kinds and kinds <= {"quota_exhausted", "rate_limited", "unavailable", "circuit_open"}:
             self.kind = "quota_exhausted"
