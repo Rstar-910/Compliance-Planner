@@ -11,12 +11,14 @@ from app.llm.types import ProviderError, RateLimitError
 
 class FakeLLM:
     def __init__(self, hallucinate=False, bad_json_once=False, fail_models=(), latency=0.0,
-                 verify_rejects=()):
+                 verify_rejects=(), quote_words=12):
         self.hallucinate = hallucinate
         self.bad_json_once = bad_json_once
         self.fail_models = set(fail_models)
         self.latency = latency
         self.verify_rejects = set(verify_rejects)
+        self.quote_words = quote_words
+        self.verify_quotes: list[str] = []      # quotes the verify step was shown
         self.calls: list[tuple[str, str]] = []
 
     async def __call__(self, http, cfg, req):
@@ -43,17 +45,18 @@ class FakeLLM:
                    "items": [{"id": a, "supported": True} for a in ids]}
         elif step == "verify":
             claims = json.loads(user.split("Claims:\n", 1)[1])
+            self.verify_quotes += [q for c in claims for q in c["quotes"]]
             out = {"results": [{"id": c["id"], "supported": c["id"] not in self.verify_rejects, "reason": "x"}
                                for c in claims]}
         elif not any("Excerpts:" in m["content"] for m in req.messages):
             out = {"ok": True}   # anything else (e.g. optimize's health probe)
         else:
-            # Quote the first 12 words of excerpts C1 and C2 verbatim.
+            # Quote the first `quote_words` words of excerpts C1 and C2 verbatim.
             blocks = re.findall(r"\[(C\d+) \|[^\]]*\] (.+?)(?=\n\[C\d+ \||\Z)",
                                 "\n".join(m["content"] for m in req.messages), flags=re.S)
             cits = []
             for label, text in blocks[:2]:
-                cits.append({"chunk": label, "quote": " ".join(text.split()[:12])})
+                cits.append({"chunk": label, "quote": " ".join(text.split()[:self.quote_words])})
             plan = [{"step": "Register the algo with the exchange", "why": "rule", "citations": [cits[0]]},
                     {"step": "Whitelist a static IP", "why": "rule", "citations": [cits[1]]}]
             if self.hallucinate:

@@ -73,6 +73,17 @@ def trim_quote(span: str, claim: str, max_words: int = MAX_QUOTE_WORDS) -> str:
     return " ".join(words[best:best + max_words])
 
 
+def trim_citations(items: list[dict], stats: dict) -> None:
+    """Cut quotes over MAX_QUOTE_WORDS for the response, in place. Runs after the LLM support check,
+    so that check judges the full quote; the response still only shows <= 25 verbatim words."""
+    for item in items:
+        claim = " ".join(str(item.get(k, "")) for k in ("step", "why", "what", "alternative"))
+        for c in item.get("citations") or []:
+            if len(c["quote"].split()) > MAX_QUOTE_WORDS:
+                c["quote"] = trim_quote(c["quote"], claim)
+                stats["quotes_trimmed"] = stats.get("quotes_trimmed", 0) + 1
+
+
 def parse_label(label: str) -> list[str]:
     return re.findall(r"C\d+", label or "")
 
@@ -130,10 +141,6 @@ def check_citations(items: list[dict], labels: dict, page_text, stats: dict, doc
                 stats["bad_quotes"] += 1
                 continue
             r, span = found
-            claim = " ".join(str(item.get(k, "")) for k in ("step", "why", "what", "alternative"))
-            if len(span.split()) > MAX_QUOTE_WORDS:
-                span = trim_quote(span, claim)
-                stats["quotes_trimmed"] = stats.get("quotes_trimmed", 0) + 1
             c = {"document": r.chunk.document, "page": r.chunk.page, "quote": span}
             if getattr(r, "status", "") == "superseded":
                 moved = redirect(r, span)

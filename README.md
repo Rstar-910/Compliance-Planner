@@ -154,10 +154,11 @@ scenario ─► understand (LLM: actors, issues, 4-6 search queries)
          ─► draft (LLM: plan / not_allowed / open_questions citing excerpt ids + verbatim quotes)
          ─► verify (deterministic: every quote must be on the cited page, snapped to source text,
                     document & page come from the chunk, never from the model;
-                    quotes over 25 words are cut to the window that best matches the claim (still verbatim);
                     a citation to a superseded doc moves to the same wording in its replacement,
                     or is dropped; an item left only on superseded text becomes an open question;
-                    optional LLM check that quotes support claims - the optimizer may "skip" it)
+                    optional LLM check that quotes support claims - the optimizer may "skip" it;
+                    it sees full quotes, and only then are quotes over 25 words cut to the window
+                    that best matches the claim, still verbatim)
 ```
 
 **Document preparation** (`ingest`, run at image build):
@@ -295,7 +296,7 @@ The fake provider has four broken models, and every step's primary model is one 
 - one is flaky (30% of calls return 500);
 - one hangs (20% of calls hang, which causes timeouts).
 
-The script reports status codes, latency, and whether the server's spend grew by exactly the sum of per-response costs. It also prints the most requests each fake model saw in any 60 s window.
+The script reports status codes and latency. It also checks `totals_match`: the server's spend and token counts grew by exactly the sum of every response's `X-Cost-USD` and token headers, failed requests included. Latest run (30 concurrent, 60 requests, every primary model broken): 60 of 60 answered, `totals_match: true`, and the rate-limited model peaked at 25 requests per 60 s (its configured limit; the provider's is 30). It also prints the most requests each fake model saw in any 60 s window.
 
 ## Layout
 

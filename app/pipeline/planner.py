@@ -19,7 +19,7 @@ from app.llm.budget import RequestBudget
 from app.llm.router import LLMRouter
 from app.llm.types import AllModelsFailed, BudgetExceeded, ChatRequest
 from app.pipeline import prompts
-from app.pipeline.verify import check_citations
+from app.pipeline.verify import check_citations, trim_citations
 from app.retrieve import Retriever
 
 log = logging.getLogger("planner")
@@ -139,6 +139,10 @@ class Planner:
             except (AllModelsFailed, PipelineError) as e:
                 log.warning("verify step unavailable: %s", e)
                 verify_status = "unavailable"
+
+        # 4c. quotes in the response: at most 25 verbatim words (after 4b judged the full quotes)
+        trim_citations(plan_items, stats)
+        trim_citations(na_items, stats)
 
         # Never an empty 200 without explanation: say why there is no plan.
         drafted = len(draft.get("plan") or []) + len(draft.get("not_allowed") or [])

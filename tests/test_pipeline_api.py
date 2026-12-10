@@ -301,3 +301,13 @@ async def test_answer_emptied_by_verification_explains_why(index, models_yaml, t
     first = out["open_questions"][0]
     assert "did not support a confident plan" in first["question"]
     assert "none survived verification" in first["why_unclear"]
+
+
+async def test_llm_check_sees_full_quotes_and_the_response_shows_at_most_25_words(index, models_yaml, tmp_path):
+    fake = FakeLLM(quote_words=40)                     # models often quote far more than asked
+    rt = runtime(index, models_yaml, tmp_path, fake)
+    out = await rt.planner.plan(SCENARIO, RequestBudget(cap_usd=1.0))
+    assert fake.verify_quotes and max(len(q.split()) for q in fake.verify_quotes) > 25   # judged in full
+    shown = [c["quote"] for i in out["plan"] + out["not_allowed"] for c in i["citations"]]
+    assert shown and max(len(q.split()) for q in shown) <= 25                          # shown trimmed
+    assert out["usage"]["verification"]["quotes_trimmed"] > 0
