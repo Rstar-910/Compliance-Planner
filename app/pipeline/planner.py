@@ -50,6 +50,17 @@ def parse_json(text: str) -> dict:
     raise ValueError("no JSON object found")
 
 
+_NOT_COVERED = re.compile(r"\b(excerpts|documents|circulars|sources|texts?)\b[^.]{0,40}\b(do|does|did)\s*(not|n't)\s+"
+                          r"(address|cover|mention|specify|discuss|deal with|say|state|regulate)", re.I)
+
+
+def _split_not_covered(items: list[dict], key: str) -> tuple[list[dict], list[str]]:
+    keep, moved = [], []
+    for it in items:
+        (moved.append(str(it.get(key, ""))) if _NOT_COVERED.search(str(it.get(key, ""))) else keep.append(it))
+    return keep, moved
+
+
 class Planner:
     def __init__(self, router: LLMRouter, index: Index, retriever: Retriever,
                  selection: dict[str, StepSelection], pipeline_cfg: dict):
@@ -142,6 +153,12 @@ class Planner:
         plan_items = [i for i in (draft.get("plan") or []) if isinstance(i, dict)]
         na_items = [i for i in (draft.get("not_allowed") or []) if isinstance(i, dict)]
         open_q = [i for i in (draft.get("open_questions") or []) if isinstance(i, dict)]
+        # "The documents do not cover X" is not a rule, so it is never a plan step or a prohibition: it is
+        # an open question by definition (a model put it in the plan, citing unrelated quotes).
+        plan_items, moved = _split_not_covered(plan_items, "step")
+        na_items, moved_na = _split_not_covered(na_items, "what")
+        open_q += [{"question": q, "why_unclear": "The provided documents do not address this."}
+                   for q in moved + moved_na]
 
         # 4a. deterministic citation check
         def page_text(d, p):

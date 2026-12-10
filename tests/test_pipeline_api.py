@@ -384,3 +384,15 @@ async def test_rejected_prohibition_is_reported_as_unconfirmed_prohibition(index
         SCENARIO, RequestBudget(cap_usd=1.0))
     assert out["not_allowed"] == []
     assert any(q["question"] == "Not confirmed that this is forbidden: Shared API key" for q in out["open_questions"])
+
+
+def test_not_covered_statements_are_open_questions_never_plan_items():
+    from app.pipeline.planner import _split_not_covered
+    items = [{"step": "The provided excerpts do not address taxation of algo trading income."},
+             {"step": "These documents don't cover crypto exchanges"},
+             {"step": "Register each algo with the exchange through the broker."},
+             {"step": "Brokers do not need to register below 10 OPS."}]       # a rule, not a coverage statement
+    keep, moved = _split_not_covered(items, "step")
+    assert [i["step"] for i in keep] == ["Register each algo with the exchange through the broker.",
+                                        "Brokers do not need to register below 10 OPS."]
+    assert len(moved) == 2
