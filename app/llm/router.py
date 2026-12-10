@@ -9,6 +9,9 @@ For each model in the chain (primary first, then fallbacks):
     model falls back to the next one quickly;
   - call with a timeout; retry transient errors with exponential backoff + full jitter,
     honouring Retry-After; non-retryable errors (400/401) go straight to the next model.
+    A timeout moves on to the next usable model at once (a model that just ran out of time on a
+    request usually does again: three 145 s timeouts in a row made one answer take 927 s); it is
+    retried only when no other model is left in the chain.
 If every usable model is only busy (rate-limited) and the request has a deadline, queue on the
 model whose queue frees up first, as long as that is before the deadline (minus a margin). Only
 if no wait fits does the request fail as rate_limited, with the expected wait as retry_after.
@@ -142,9 +145,13 @@ class LLMRouter:
         attempts: list[str] = []
         busy: list[ModelConfig] = []      # models that had no rate-limit slot within max_queue_wait_s
 
-        async def attempt(cfg: ModelConfig, max_wait: float) -> ChatResult | None:
+        def usable(m: str) -> bool:
+            c = self.models.get(m)
+            return c is not None and c.available and self.breakers[m].allow()
+
+        async def attempt(cfg: ModelConfig, max_wait: float, fallback_left: bool = False) -> ChatResult | None:
             try:
-                result = await self._try_model(step, cfg, req, budget, attempts, max_wait)
+                result = await self._try_model(step, cfg, req, budget, attempts, max_wait, fallback_left)
                 result.attempts = attempts
                 return result
             except BudgetExceeded as e:
@@ -158,9 +165,10 @@ class LLMRouter:
                 log.warning("step=%s model=%s failed: %s", step, cfg.id, e)
             return None
 
-        for model_id in chain:
+        for k, model_id in enumerate(chain):
             cfg = self.models.get(model_id)
-            if cfg is not None and (result := await attempt(cfg, self.policy.max_queue_wait_s)):
+            fallback_left = any(usable(m) for m in chain[k + 1:] if m != model_id)
+            if cfg is not None and (result := await attempt(cfg, self.policy.max_queue_wait_s, fallback_left)):
                 return result
 
         # Every model was busy or failed. Queue on the busy model that frees up first, if it would
@@ -189,7 +197,8 @@ class LLMRouter:
         return req.estimate_input_tokens() + min(req.max_tokens, cfg.max_output_tokens)
 
     async def _try_model(self, step: str, cfg: ModelConfig, req: ChatRequest,
-                         budget: RequestBudget, attempts: list[str], max_wait: float) -> ChatResult:
+                         budget: RequestBudget, attempts: list[str], max_wait: float,
+                         fallback_left: bool = False) -> ChatResult:
         if not cfg.available:
             raise ModelUnavailable(f"{cfg.id}: env var {cfg.api_key_env} not set")
         if not self.breakers[cfg.id].allow():
@@ -280,6 +289,8 @@ class LLMRouter:
                 self.limiters[cfg.id].pause(last.retry_after, "daily")   # daily cap: skip meanwhile
             if not last.retryable or attempt == self.policy.max_attempts - 1:
                 break
+            if isinstance(last, LLMTimeout) and fallback_left:
+                break   # don't spend another full timeout here: the next model is likely faster
             delay = self.policy.backoff(attempt)
             if isinstance(last, RateLimitError):
                 ra = last.retry_after

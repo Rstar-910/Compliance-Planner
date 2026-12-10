@@ -138,7 +138,7 @@ async def test_router_falls_back_on_rate_limit_and_timeout():
     res = await r.chat("s", ["a", "b", "c"], REQ, rb)
     assert res.model_id == "c"
     assert fake.calls[0] == "a" and fake.calls.count("a") == 1  # long Retry-After -> no wait
-    assert fake.calls.count("b") == 3  # timeouts retried
+    assert fake.calls.count("b") == 1  # a timeout falls back at once when another model is left
     # timed-out calls are charged conservatively; the ok call is charged exactly
     assert rb.spent_usd > mk("c").cost(100, 20)
 
@@ -411,3 +411,13 @@ async def test_budget_refusal_with_skipped_models_is_a_budget_error_not_upstream
         await r.chat("s", ["down"], REQ, RequestBudget(None))        # opens "down"'s breaker
     with pytest.raises(BudgetExceeded):
         await r.chat("s", ["down", "pricey"], REQ, RequestBudget(cap_usd=1e-6))
+
+
+
+async def test_timeout_is_retried_only_when_no_other_model_is_left():
+    r, fake = router([mk("only")], {"only": [LLMTimeout("t"), LLMTimeout("t"), "ok"]})
+    res = await r.chat("s", ["only"], REQ, RequestBudget(None))
+    assert res.model_id == "only" and fake.calls == ["only"] * 3       # single-model setup: keeps retrying
+    r, fake = router([mk("a"), mk("b")], {"a": [LLMTimeout("t")], "b": ["ok"]})
+    assert (await r.chat("s", ["a", "b"], REQ, RequestBudget(None))).model_id == "b"
+    assert fake.calls == ["a", "b"]                                      # one timeout, then the fallback
