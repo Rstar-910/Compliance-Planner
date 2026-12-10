@@ -15,6 +15,7 @@ from pathlib import Path
 from app.config import load_pipeline, settings
 from app.ingest.index import Index
 from app.retrieve import Retriever
+from eval.runner import load_scenarios
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -50,7 +51,8 @@ def main():
         for line in open(answers):
             r = json.loads(line)
             analyses[r["id"]] = (r.get("trace") or {}).get("analysis")
-    scenarios = [json.loads(line) for line in open(ROOT / "eval/scenarios.jsonl")]
+    # dev only: retrieval is tuned with this tool, and held-out scenarios must stay unseen
+    scenarios = load_scenarios(ROOT / "eval/scenarios.jsonl", "dev")
     s = settings()
     index = Index(s.index_dir, s.docs_dir)
     r = load_pipeline(s.pipeline_path).get("retrieval", {})

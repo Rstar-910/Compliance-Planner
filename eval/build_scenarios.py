@@ -146,7 +146,7 @@ add("S09", "In 2026 a software company applies to NSE to be empanelled as an alg
         P("ISO 27001:2022 certification; empanelment is provisional until certification within 3 months", ("08", 3), ("11", 74)),
         P("Self-declaration of cyber incidents for previous 3 years and half-yearly VAPT reports from CERT-In empanelled auditor", ("08", 3), ("09", 2)),
         P("Application + undertaking in prescribed format; TAT T+30 working days; vendor code allotted", ("11", 64), ("05", 4), ("05", 5)),
-    ], stale=[("06", 1)])
+    ])   # 06 p.1 is not stale as a page: only its ISO criterion changed (see MUST_NOT["S09"])
 
 add("S10", "A research analyst firm serves only mutual funds and insurance companies (institutional investors). "
     "From December 2026 it wants to stop recording phone calls with these clients. Can it?",

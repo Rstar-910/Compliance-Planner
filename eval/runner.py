@@ -27,8 +27,16 @@ class QuotaExhausted(Exception):
     everything answered so far is in the response cache."""
 
 
-def load_scenarios(path: Path) -> list[dict]:
-    return [json.loads(line) for line in open(path) if line.strip()]
+SPLITS = ("dev", "held_out", "all")
+
+
+def load_scenarios(path: Path, split: str = "all") -> list[dict]:
+    """split: dev (used while tuning; optimize uses only these), held_out (never used while tuning:
+    shows whether results carry over to unseen scenarios), or all."""
+    if split not in SPLITS:
+        raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
+    rows = [json.loads(line) for line in open(path) if line.strip()]
+    return rows if split == "all" else [r for r in rows if r.get("split", "dev") == split]
 
 
 @dataclass

@@ -86,6 +86,8 @@ def evaluate_main():
     ap.add_argument("--eval", default="eval/scenarios.jsonl")
     ap.add_argument("--out", default="reports/eval.csv")
     ap.add_argument("--limit", type=int, default=0, help="only the first N scenarios")
+    ap.add_argument("--split", default="all", choices=["dev", "held_out", "all"],
+                    help="which scenarios: dev (tuned on), held_out (never tuned on) or all (reported per split)")
     ap.add_argument("--judge", default=None, help="judge model id (default: pipeline.yaml judge.model)")
     ap.add_argument("--judge-alt", default=None,
                     help="judge for answers drafted by the judge's own family (default: judge.alternate)")
@@ -98,10 +100,10 @@ def evaluate_main():
     args = ap.parse_args()
 
     from app.runtime import build_runtime
-    from eval.runner import evaluate, load_scenarios, write_results_csv
+    from eval.runner import evaluate, load_scenarios, summarize, write_results_csv
 
     s = settings().model_copy(update={"max_queue_wait_s": args.queue_wait})
-    scenarios = load_scenarios(ROOT / args.eval)
+    scenarios = load_scenarios(ROOT / args.eval, args.split)
     if args.limit:
         scenarios = scenarios[: args.limit]
     cache = ResponseCache(ROOT / "reports/cache/llm_cache.jsonl") if args.cache else None
@@ -129,6 +131,12 @@ def evaluate_main():
     row["models"] = {k: v.chain[:1] for k, v in rt.planner.selection.items()}
     row["judge"] = {"primary": panel.primary, "alternate": panel.alternate}
     row["eval_spend_usd"] = round(rt.ledger.spent_usd, 6)
+    split_of = {sc["id"]: sc.get("split", "dev") for sc in scenarios}
+    row["by_split"] = {}
+    for sp in sorted(set(split_of.values())):
+        part = summarize([r for r in summary.results if split_of.get(r.id) == sp]).row()
+        row["by_split"][sp] = {k: part[k] for k in ("n", "ok", "unjudged", "quality", "accuracy", "citation_recall",
+                                                    "hallucination_rate", "violations", "cost_per_answer")}
     (out.with_suffix(".summary.json")).write_text(json.dumps(row, indent=2))
     print(json.dumps(row, indent=2))
     print(f"per-scenario results: {out}")
@@ -191,7 +199,7 @@ def optimize_main():
     from optimize.search import ModelSearch, write_report, write_selected
 
     s = settings().model_copy(update={"max_queue_wait_s": args.queue_wait})
-    scenarios = load_scenarios(ROOT / args.eval)
+    scenarios = load_scenarios(ROOT / args.eval, "dev")   # held-out scenarios are never searched on
     ledger = BudgetLedger(args.budget_usd)
     cache = None if args.no_cache else ResponseCache(ROOT / "reports/cache/llm_cache.jsonl")
     rt = build_runtime(s, ledger=ledger, cache=cache)
