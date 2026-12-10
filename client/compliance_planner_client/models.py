@@ -1,7 +1,7 @@
 """Typed request/response objects mirroring the service's JSON."""
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class _Model(BaseModel):
@@ -9,8 +9,13 @@ class _Model(BaseModel):
 
 
 class PlanRequest(_Model):
-    scenario: str = Field(min_length=10, max_length=5000)   # same limits as the server
+    scenario: str = Field(min_length=10, max_length=5000)   # same limits as the server (after trimming)
     max_cost_usd: float | None = Field(default=None, gt=0)
+
+    @field_validator("scenario", mode="before")
+    @classmethod
+    def _trim(cls, v):
+        return v.strip() if isinstance(v, str) else v
 
 
 class Citation(_Model):

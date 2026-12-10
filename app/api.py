@@ -30,6 +30,7 @@ import math
 import os
 import re
 import time
+import unicodedata
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -39,7 +40,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.config import ROOT
 from app.config import settings as get_settings
@@ -58,6 +59,23 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 class PlanRequest(BaseModel):
     scenario: str = Field(min_length=10, max_length=5000)
     max_cost_usd: float | None = Field(default=None, gt=0)
+
+    @field_validator("scenario", mode="before")
+    @classmethod
+    def _trim(cls, v):
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("scenario")
+    @classmethod
+    def _english(cls, v: str) -> str:
+        # The documents (and so citations and quotes) are English. Text in mostly non-Latin script is
+        # rejected with a clear message rather than answered badly; Latin-script text mixing in
+        # Hindi words passes.
+        letters = [c for c in v if c.isalpha()]
+        latin = sum(1 for c in letters if c.isascii() or "LATIN" in unicodedata.name(c, ""))
+        if letters and latin < 0.5 * len(letters):
+            raise ValueError("scenario must be in English (the source documents are English)")
+        return v
 
 
 def error(status: int, type_: str, message: str, headers: dict | None = None) -> JSONResponse:
