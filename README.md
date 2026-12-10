@@ -206,6 +206,8 @@ It is data, not prompt text, so adding an amending document is a data change onl
   - `X-Request-ID`: yours if you send a safe one (up to 64 of `A-Z a-z 0-9 . _ -`), otherwise a new one;
   - `X-Cost-USD`, `X-Input-Tokens` and `X-Output-Tokens`: what the request spent, including retries, fallbacks and calls cut off by a timeout.
 
+- **Logs:** every log line during a request carries its ID (`… planner [req-42] …`), and each request ends with one summary line (status, cost, tokens, calls, time). Secrets are masked on the final line: values of environment variables named like `…KEY`, `…TOKEN`, `…SECRET` and `…PASSWORD`, plus Bearer tokens and `sk-`, `gsk_`, `nvapi-` and `AIza` keys. Error messages to clients name models, failure kinds and HTTP statuses only, never provider response text; the full detail goes to the log.
+
   A failed request can still have spent money, and these headers let you account for it. The load test checks that they add up exactly to the server's total.
 
   | HTTP | Error type | When |

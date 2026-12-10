@@ -118,3 +118,15 @@ class AllModelsFailed(Exception):
             self.kind = "upstream_error"
         detail = "; ".join(f"{m}: {type(e).__name__}: {e}" for m, e in errors[-6:])
         super().__init__(f"all models failed for step '{step}' ({detail})")
+
+    def public_summary(self) -> str:
+        """What a client may see: model ids, failure kinds and HTTP statuses, never provider text.
+        (Provider responses can echo request details; the full detail goes to the redacted log.)"""
+        parts = []
+        for m, e in self.errors[-6:]:
+            if isinstance(e, ModelUnavailable):
+                parts.append(str(e))                     # "<model>: env var X not set": names, no values
+            else:
+                status = getattr(e, "status", None)
+                parts.append(f"{m}: {getattr(e, 'kind', type(e).__name__)}" + (f" (HTTP {status})" if status else ""))
+        return f"all models failed for step '{self.step}': " + "; ".join(parts)

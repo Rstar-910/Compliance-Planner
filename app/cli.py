@@ -18,10 +18,8 @@ log = logging.getLogger("cli")
 
 
 def _setup_logging():
-    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
-                        format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    for noisy in ("httpx", "httpcore", "huggingface_hub"):
-        logging.getLogger(noisy).setLevel(logging.WARNING)
+    from app.logs import setup_logging
+    setup_logging()
 
 
 def _strongest(models) -> str:

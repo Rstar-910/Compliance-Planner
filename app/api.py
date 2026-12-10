@@ -45,11 +45,12 @@ from app.config import ROOT
 from app.config import settings as get_settings
 from app.llm.budget import RequestBudget
 from app.llm.types import AllModelsFailed, BudgetExceeded
+from app.logs import request_id as request_id_var
+from app.logs import setup_logging
 from app.pipeline.planner import PipelineError
 from app.runtime import Runtime, build_runtime
 
-logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
-                    format="%(asctime)s %(levelname)s %(name)s %(message)s")
+setup_logging()
 log = logging.getLogger("api")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -179,16 +180,24 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     async def plan(req: PlanRequest, request: Request):
         rt: Runtime = app.state.rt
         rid = request_id_from(request)
+        token = request_id_var.set(rid)       # every log line of this request carries the id
+        t0 = time.perf_counter()
         server_cap = rt.settings.per_request_cap_usd
         cap = min(req.max_cost_usd, server_cap) if req.max_cost_usd else server_cap
         budget = RequestBudget(cap_usd=cap, deadline=time.monotonic() + rt.settings.request_timeout_s)
         try:
-            resp = await _run_plan(rt, req, budget, cap)
-        except Exception:
-            log.exception("unhandled error")
-            resp = error(500, "internal_error", "internal server error")
-        resp.headers.update(usage_headers(rid, budget))
-        return resp
+            try:
+                resp = await _run_plan(rt, req, budget, cap)
+            except Exception:
+                log.exception("unhandled error")
+                resp = error(500, "internal_error", "internal server error")
+            resp.headers.update(usage_headers(rid, budget))
+            log.info("POST /v1/plan -> %d cost=$%.6f tokens=%d/%d calls=%d %.0fms", resp.status_code,
+                     budget.spent_usd, budget.input_tokens, budget.output_tokens, len(budget.calls),
+                     (time.perf_counter() - t0) * 1000)
+            return resp
+        finally:
+            request_id_var.reset(token)
 
     async def _run_plan(rt: Runtime, req: PlanRequest, budget: RequestBudget, cap: float) -> JSONResponse:
         try:
@@ -208,9 +217,10 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                              headers={"Retry-After": str(max(1, wait))})
             if e.kind == "upstream_timeout":
                 return error(504, "upstream_timeout", "model providers timed out after retries and fallback")
+            log.warning("%s", e)              # full detail (redacted) for operators
             if e.kind == "no_model":
-                return error(503, "service_unavailable", f"no usable model: {str(e)[:400]}")
-            return error(502, "upstream_error", str(e)[:500])
+                return error(503, "service_unavailable", f"no usable model: {e.public_summary()}")
+            return error(502, "upstream_error", e.public_summary())
         except PipelineError as e:
             return error(502, "upstream_error", str(e))
         except asyncio.TimeoutError:
