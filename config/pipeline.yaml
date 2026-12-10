@@ -18,7 +18,8 @@ judge:
   attempts: 3                    # tries on the same judge before giving up
 
 retrieval:
-  max_chunks: 24          # excerpts shown to the drafting model
+  max_chunks: 28          # excerpts shown to the drafting model. Measured on dev (3 query sets): 28 -> gold-page
+                          # recall 0.948/0.928/0.928 vs 24 -> 0.918/0.907/0.928, for ~17% more excerpt words
   top_per_query: 30       # candidates per query per retriever before fusion
   per_page: 1             # at most this many chunks from one page. Measured (eval.retrieval_bench, same
                           # token cost): 1 -> 85.9% / 88.5% gold-page recall on two query sets, 3 -> 82.1% /
