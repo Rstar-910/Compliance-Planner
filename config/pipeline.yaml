@@ -11,8 +11,8 @@ steps:
 # Eval judge (evaluate / optimize only). One fixed model, never a silent fallback to another one:
 # if it keeps failing, the scenario is reported as "unjudged" and left out of the means.
 judge:
-  model: nv-minimax-flash        # grades every answer; judge-only, so it never grades its own work
-  # alternate: <model id>        # optional: grades answers drafted by the judge's own model family
+  model: groq-gpt-oss-120b       # grades every answer (one fixed judge for every comparison)
+  alternate: nv-minimax-flash    # grades answers drafted by the judge's own family (gpt-oss), never others
   attempts: 3                    # tries on the same judge before giving up
 
 retrieval:

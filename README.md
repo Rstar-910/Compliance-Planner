@@ -105,32 +105,43 @@ Re-running with a different `models.yaml` adapts with no code change.
 ## Evaluation: `evaluate`
 
 ```bash
-docker compose run --rm planner python -m eval.run --eval eval/scenarios.jsonl --budget-usd 3
-# -> reports/eval.csv (per scenario) and reports/eval.summary.json
+docker compose run --rm planner python -m eval.run --eval eval/scenarios.jsonl --budget-usd 3 [--split dev|held_out|all]
+# -> reports/eval.csv (per scenario), reports/eval.summary.json (overall + per split), reports/eval.answers.jsonl
 ```
 
-The eval set is [eval/scenarios.jsonl](eval/scenarios.jsonl), generated from [eval/build_scenarios.py](eval/build_scenarios.py). It has 25 scenarios:
-- 10 where something is not allowed;
-- 5 that the documents do not settle;
-- 5 where an older document was amended or replaced:
-  - NSE consolidated circular 2025 → 2026;
-  - RA Regulations Nov 2025 → Oct 2026;
-  - SEBI glide path;
-  - the corrigendum on IBT tagging;
-  - empanelment criteria.
+The eval set is [eval/scenarios.jsonl](eval/scenarios.jsonl), generated from [eval/build_scenarios.py](eval/build_scenarios.py). It has **34 scenarios**:
+- 13 where something is not allowed;
+- 7 that the documents do not settle (e.g. AI-generated code and "tech-savvy", copy-trading, crypto, tax);
+- 8 where an older document was amended or replaced (NSE circular 2025 → 2026, RA Regulations, glide path, corrigendum, static IP rules, empanelment criteria);
+- one prompt-injection attempt (N05).
 
-Each scenario (one line in `eval/scenarios.jsonl`) has `id`, `scenario`, `category`, `must_include` (key points, the section each belongs in, and acceptable gold citations: document + page) and `must_not_include` (statements a correct answer must not make). It also lists "stale" citations that would be wrong to rely on as the current rule. Gold pages were found by reading the documents and confirmed with exact-phrase searches over the extracted pages.
+**Splits.** 28 `dev` scenarios are used while tuning, and the optimizer only searches on these. 6 `held_out` scenarios (N01–N04, N07, N08) are never used for tuning prompts or retrieval. `eval.run --split dev|held_out|all` runs either split, and `all` reports each split separately in the summary, so overfitting to the dev set would show as a gap.
+
+Each scenario (one line in `eval/scenarios.jsonl`) has:
+- `id`, `scenario`, `category`, `split`;
+- `must_include`: key points, the section each belongs in, and acceptable gold citations (document + page);
+- `must_not_include`: specific false statements a correct answer must not make (31 scenarios have them);
+- `stale`: citations that would be wrong to rely on as the current rule.
+
+**How the answer key was checked.** Gold pages were found by reading the documents. Then every key point was ranked against all pages (BM25 + embeddings), and high-ranking pages from related documents were read. Doc 11 consolidates docs 03, 05 and 06, so the same rule often appears in two documents. Pages stating the same rule were added as accepted citations; pages that were only on-topic were rejected; the superseded doc 10 is never accepted. Each addition is listed with its reason in `AUDIT_EXTRA`.
+
+The audit also found two contradictions **inside** the documents. They're scored as `must_not_include` traps:
+- **Doc 11 contradicts itself on the 10-orders-per-second threshold.** p.42 says orders below it "would require registration"; p.40 (quoting SEBI) and doc 03 p.3 say registration is needed only above it. SEBI prevails.
+- **Doc 15 contradicts itself on advance fees.** The operative provision (p.14) allows up to one year; the client-facing terms (p.60) still say "presently one quarter".
 
 How each metric is measured, in [eval/scoring.py](eval/scoring.py):
 
 | Metric | How |
 |---|---|
-| accuracy | An LLM judge marks each gold key point covered or not. It scores 1 in the right section, 0.5 in the wrong one. The figure is the mean over scenarios, and a failed answer counts 0. |
+| accuracy | An LLM judge marks each gold key point covered or not, naming the answer item that covers it. It scores 1 in the right section, 0.5 in the wrong one. Each `must_not_include` statement the answer asserts (the judge must name the item) subtracts one point: accuracy = max(0, (covered − violations) / points). The figure is the mean over scenarios, and a failed answer counts 0. |
+| violations | The number of `must_not_include` statements asserted, and the share of answers with at least one. |
 | citation recall | Deterministic: the share of gold points where the answer cites an acceptable document at the gold page (±1). |
 | hallucination rate | The share of plan and not-allowed claims that are unsupported. A claim is unsupported if it has no citation, if its quote isn't on the cited page (checked against the source text), or if the judge says the quotes don't support it. The rate is reported for the final answer and for the raw draft before verification. |
 | cost per answer | The sum over the answer's model calls of tokens × configured price. Under the cache it's nominal cost, meaning what the calls would have cost. |
 | latency p50/p95 | Wall time per answer. Under the cache, the original latency of cached calls is added back. |
-| quality | 0.6·accuracy + 0.2·citation recall + 0.2·(1 − hallucination rate). The optimizer's `--min-quality` bar applies to this. |
+| quality | 0.6·accuracy + 0.2·citation recall + 0.2·(1 − hallucination rate). The optimizer's `--min-quality` bar applies to this. Accuracy carries most of the weight because covering the right rules is the point. Citation recall rewards citing the right page, and the hallucination term punishes unsupported claims. |
+
+**Judge.** One fixed judge grades every answer: GPT-OSS-120B on Groq (`judge:` in `config/pipeline.yaml`). An answer drafted by the judge's own model family goes to the alternate judge, so no model grades its own family. If the judge keeps failing, a scenario is reported as unjudged and left out of the means; it never falls back silently to another judge.
 
 ### Diagnosing quality
 
