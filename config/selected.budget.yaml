@@ -1,0 +1,52 @@
+generated_at: '2026-12-10T17:57:55Z'
+min_quality: 0.8
+steps:
+  understand: nv-nemotron-ultra
+  draft: gemini-flash-lite
+  verify: skip
+fallbacks:
+  understand:
+  - gemini-flash
+  - nv-nemotron-super
+  - groq-qwen-27b
+  - groq-gpt-oss-120b
+  - gemini-flash-lite
+  - groq-gpt-oss-20b
+  - nv-nemotron-lightning
+  - nv-nemotron-bolt
+  draft:
+  - nv-nemotron-ultra
+  - gemini-flash
+  - nv-nemotron-super
+  - groq-qwen-27b
+  - groq-gpt-oss-120b
+  - groq-gpt-oss-20b
+  - nv-nemotron-lightning
+  - nv-nemotron-bolt
+metrics:
+  quality: 0.773271
+  accuracy: 0.686888
+  hallucination_rate: 0.0625
+  cost_per_answer_usd: 0.001953
+  p50_ms: 14043.8
+  p95_ms: 27829.1
+  scenarios_run: 34
+search:
+  met_bar: false
+  judge:
+    primary: groq-gpt-oss-120b
+  metrics_note: 'metrics: confirmation run on all 34 scenarios judged by groq-gpt-oss-120b (dev 0.787, held-out
+    0.708) - below the 0.8 bar'
+  optimizer_judge: nv-minimax-flash
+  optimizer_metrics:
+    quality: 0.815679
+    accuracy: 0.746429
+    hallucination_rate: 0.056277
+    cost_per_answer_usd: 0.001987
+    p50_ms: 14149.3
+    p95_ms: 28917.9
+    scenarios_run: 28
+  search_spend_usd: 0.207914
+  reference_cost_per_answer: 0.012413
+  note: 'Budget profile: ~84% cheaper and ~5x faster than config/selected.yaml, about 0.05 lower quality (mostly
+    on amended / not-allowed / unsettled scenarios). Use with SELECTED_CONFIG=config/selected.budget.yaml.'

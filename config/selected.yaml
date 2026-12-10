@@ -1,4 +1,4 @@
-generated_at: '2026-12-09T06:14:11Z'
+generated_at: '2026-12-10T18:40:00Z'
 min_quality: 0.8
 steps:
   understand: nv-nemotron-ultra
@@ -6,40 +6,52 @@ steps:
   verify: nv-nemotron-ultra
 fallbacks:
   understand:
-  - nv-step-5
+  - gemini-flash
   - nv-nemotron-super
+  - groq-qwen-27b
+  - groq-gpt-oss-120b
   - gemini-flash-lite
+  - groq-gpt-oss-20b
   - nv-nemotron-lightning
   - nv-nemotron-bolt
-  - gemini-flash
   draft:
-  - nv-step-5
-  - nv-nemotron-super
   - gemini-flash-lite
+  - gemini-flash
+  - nv-nemotron-super
+  - groq-qwen-27b
+  - groq-gpt-oss-120b
+  - groq-gpt-oss-20b
   - nv-nemotron-lightning
   - nv-nemotron-bolt
-  - gemini-flash
   verify:
-  - nv-step-5
+  - gemini-flash
   - nv-nemotron-super
+  - groq-qwen-27b
+  - groq-gpt-oss-120b
   - gemini-flash-lite
+  - groq-gpt-oss-20b
   - nv-nemotron-lightning
   - nv-nemotron-bolt
-  - gemini-flash
 metrics:
-  quality: 0.773658
-  accuracy: 0.748967
-  hallucination_rate: 0.079208
-  cost_per_answer_usd: 0.010325
-  p50_ms: 48028.1
-  p95_ms: 85477.0
-  scenarios_run: 25
+  quality: 0.822482
+  accuracy: 0.744853
+  hallucination_rate: 0.037879
+  cost_per_answer_usd: 0.012021
+  p50_ms: 76829.6
+  p95_ms: 151188.7
+  scenarios_run: 34
 search:
-  met_bar: false
+  met_bar: true
   judge:
-    primary: nv-step-5
-  search_spend_usd: 0.03042
-  reference_cost_per_answer: 0.010325
+    primary: groq-gpt-oss-120b
+  metrics_note: 'metrics: all 34 scenarios (28 dev + 6 held-out), judged by groq-gpt-oss-120b; dev 0.808, held-out
+    0.890'
+  optimizer_judge: nv-minimax-flash
+  search_spend_usd: 0.207914
+  reference_cost_per_answer: 0.012413
   interrupted: null
-  note: 'Latest real run: reference only (Nemotron-ultra on every step) scored below
-    the 0.8 bar; re-run optimize.'
+  note: 'optimize (MiniMax judge, Groq free tier too small for the search) chose gemini-flash-lite for draft and
+    skipped verify: 0.816 at $0.00199/answer (-84%). A confirmation run with the main judge on all 34 scenarios
+    gave 0.773 (held-out 0.708), below the 0.8 bar, losing most on amended / not-allowed / unsettled scenarios.
+    The reference (Nemotron-ultra on every step) is the measured combination that meets the bar under the main judge,
+    so it is the one shipped. The cheaper combination is kept as config/selected.budget.yaml.'

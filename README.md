@@ -69,6 +69,7 @@ How models are handled:
   ```
 - Before `optimize` has run, every step uses all available models, most expensive first.
 - With docker compose, `config/` is mounted, so changes apply on restart without a rebuild.
+- **Shipped choice:** Nemotron-ultra on every step, quality 0.822 on all 34 scenarios at $0.012 per answer. The cheapest combination `optimize` found (Gemini-flash-lite drafts, no LLM verify: $0.002 per answer, about 5x faster) scored 0.773 when re-checked with the main judge, below the 0.8 bar. It is kept as a **budget profile**: `SELECTED_CONFIG=config/selected.budget.yaml`. Both files record their measurements and which judge produced them.
 
 ## Choosing models: `optimize`
 
