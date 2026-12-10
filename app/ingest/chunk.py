@@ -22,6 +22,9 @@ _CLAUSE = re.compile(
 )
 _CLAUSE_ID = re.compile(r"^(\d+(\.\d+){1,6})\.?")
 
+# Chunk size, measured with eval.retrieval_bench at the same excerpt budget (~3,200 words per answer):
+# these sizes (mean ~113 words) give 82.1% gold-page recall; 150-400 word chunks (mean ~222) give 71.8%.
+# Larger chunks only win when twice the draft tokens are sent (88.5% at ~6,500 words).
 MAX_WORDS = 220
 MIN_WORDS = 40
 MIN_PAGE_WORDS = 20     # pages with less content (blank, all struck out, a lone heading) are never cited
