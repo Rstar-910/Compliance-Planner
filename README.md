@@ -233,6 +233,20 @@ not among the excerpts), generation (retrieved but unused), verifier (cited in t
 or judge/answer key (cited but judged not covered). `judge_agreement` grades the same answers with
 two judge models and reports per-point agreement.
 
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `/v1/plan` returns 503 `service_unavailable`: "no usable model: … env var X not set" | No model in the step's chain has its API key. Put the key in `.env` (one variable per `api_key_env` in `config/models.yaml`; see `.env.example`), then `docker compose up -d --force-recreate`. `GET /v1/models` shows which keys are set. |
+| `config error: config/models.yaml: model 'x': …` at startup | An entry is missing a required field or has a bad value. The message names the file, the model and the field. |
+| 429 `rate_limited` with `Retry-After` | Every model in the chain is at its configured `limits`, and none frees up before the request timeout. Wait `Retry-After` seconds, send fewer requests at once, or raise `limits` to what your provider plan allows. |
+| 402 `budget_exceeded` | The next call could cross the request cap (`max_cost_usd`, at most `PER_REQUEST_CAP_USD`, default $0.05) or the total budget (`TOTAL_BUDGET_USD`). `GET /v1/usage` shows the spend. Total spend persists in the `state` volume across restarts; `docker compose down -v` resets it. |
+| 504 `upstream_timeout`, or slow answers | Reasoning models take 40–90 s per answer here. Raise `LLM_TIMEOUT_S` (per call, default 60) and `REQUEST_TIMEOUT_S` (per request, default 180), or choose faster models. |
+| Poor answers from a small local model | The draft prompt holds 28 excerpts, about 8k input tokens. A model with a smaller context window sees a cut-off prompt: lower `retrieval.max_chunks` in `config/pipeline.yaml`, or raise the model's context length in its server's settings. |
+| Docker can't reach a local Ollama | Compose sets `OLLAMA_BASE_URL` to `http://host.docker.internal:11434/v1` (reachable on Linux through `host-gateway`). Uncomment the Ollama entry in `config/models.yaml`, which uses that variable as its `base_url`. |
+| `evaluate` or `optimize` warns "configured judge … grades instead" | The judge in `config/pipeline.yaml` is not in your `models.yaml` or has no key, so another model grades. Set `judge:` there or pass `--judge`. Scores from different judges are not comparable. |
+| A slow first start, or "index missing or stale - building it now" | The index is built with the image (`docker compose up --build`; OCR of about 640 pages takes 10–15 min). Locally, `ingest` builds it, and the service rebuilds a missing or stale one on start. `OCR_MODE=off` skips OCR: faster, but text missing from some PDFs' text layers (e.g. doc 03) is lost. |
+
 ## Pipeline
 
 ```
