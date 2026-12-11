@@ -1,6 +1,6 @@
 # Compliance Planner: write-up
 
-Repository: {{REPO_URL}}. All numbers come from `reports/`: 34 eval scenarios (28 dev, 6 held-out), graded by one judge (GPT-OSS-120B), with 95% bootstrap intervals over scenarios. An engineering exercise, not legal advice.
+Repository: https://github.com/Rstar-910/Compliance-Planner. Numbers are from `reports/`: 34 eval scenarios (28 dev, 6 held-out), one judge (GPT-OSS-120B), 95% bootstrap intervals over scenarios. An engineering exercise, not legal advice.
 
 ## 1. Pipeline, and how documents are prepared and found
 
@@ -30,7 +30,7 @@ Repository: {{REPO_URL}}. All numbers come from `reports/`: 34 eval scenarios (2
 3. It tries cheaper models one step at a time, biggest cost share first. Each candidate is screened on 6 dev scenarios and pruned if quality + 1 SE is below the bar (0.8); survivors run all 28 dev scenarios.
 4. One hard budget covers pipeline and judge calls. Responses are cached per (model, prompt), so shared steps are never paid twice, and a model whose daily quota runs out is skipped while the search continues.
 
-The search tried 9 models from 3 providers and spent $0.21. It was graded by MiniMax, because Groq's free tier could not carry the search.
+It tried 9 models from 3 providers and spent $0.21, graded by MiniMax (Groq's free tier could not carry the search).
 
 | understand | draft | verify | scenarios | quality | cost / answer | p50 | result |
 |---|---|---|---|---|---|---|---|
