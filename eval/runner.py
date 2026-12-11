@@ -298,3 +298,61 @@ def write_results_csv(path: Path, summary: EvalSummary) -> None:
         w.writeheader()
         for r in summary.results:
             w.writerow({c: getattr(r, c) for c in cols})
+
+
+SPLIT_KEYS = ("n", "ok", "unjudged", "quality", "accuracy", "citation_recall", "hallucination_rate", "hedging_rate",
+              "violations", "cost_per_answer", "ci95")
+
+
+def write_run(out: Path, summary: EvalSummary, scenarios: list[dict], extra: dict) -> dict:
+    """Write a run: <out>.csv (per scenario), <out>.answers.jsonl (full answers, verdicts and traces) and
+    <out>.summary.json (overall, per split and per category, plus `extra`: models, judge, spend, run details).
+    Returns the summary row."""
+    write_results_csv(out, summary)
+    with open(out.with_suffix(".answers.jsonl"), "w") as f:
+        for r in summary.results:
+            f.write(json.dumps({"id": r.id, "ok": r.ok, "error": r.error, "answer": r.answer,
+                                "judge": r.judge, "trace": r.trace}) + "\n")
+    row = {**summary.row(), **extra}
+    split_of = {sc["id"]: sc.get("split", "dev") for sc in scenarios}
+    row["by_split"] = {}
+    for sp in sorted(set(split_of.values())):
+        part = summarize([r for r in summary.results if split_of.get(r.id) == sp]).row()
+        row["by_split"][sp] = {k: part[k] for k in SPLIT_KEYS}
+    cats = {sc["id"]: sc.get("category", []) for sc in scenarios}
+    row["by_category"] = {}
+    for cat in sorted({c for cs in cats.values() for c in cs}):
+        part = summarize([r for r in summary.results if cat in cats.get(r.id, [])]).row()
+        row["by_category"][cat] = {k: part[k] for k in SPLIT_KEYS}
+    out.with_suffix(".summary.json").write_text(json.dumps(row, indent=2))
+    return row
+
+
+_INT = ("claims", "bad_claims", "stale_claims", "violations", "hedged_points", "plan_na_points", "raw_claims",
+        "raw_ungrounded")
+_FLOAT = ("accuracy", "citation_recall", "hallucination_rate", "quality", "cost_usd", "judge_cost_usd", "latency_ms")
+
+
+def load_results(csv_path: Path) -> list[ScenarioResult]:
+    """Rebuild a run's results from its CSV and answers file (the inverse of write_run, minus section scores,
+    which the CSV does not hold)."""
+    recs = {}
+    answers = csv_path.with_suffix(".answers.jsonl")
+    if answers.exists():
+        recs = {r["id"]: r for r in map(json.loads, open(answers))}
+    out = []
+    with open(csv_path) as f:
+        for row in csv.DictReader(f):
+            rec = recs.get(row["id"], {})
+            r = ScenarioResult(row["id"], row["ok"] == "True", row.get("error", ""),
+                               judged=row.get("judged", "True") == "True", models=row.get("models", ""),
+                               judge_model=row.get("judge_model", ""), answer=rec.get("answer") or {},
+                               judge=rec.get("judge") or {}, trace=rec.get("trace") or {})
+            for k in _INT:
+                setattr(r, k, int(float(row[k])) if row.get(k) not in (None, "") else 0)
+            for k in _FLOAT:
+                if row.get(k) not in (None, ""):
+                    setattr(r, k, float(row[k]))
+            r.calls = r.trace.get("calls", [])
+            out.append(r)
+    return out

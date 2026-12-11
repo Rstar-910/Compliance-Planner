@@ -125,3 +125,35 @@ def test_shipped_calibration_set_still_matches_the_eval_key():
     got = pairs(cal, {r["id"]: r["judge"] for r in cal}, _scenarios())
     assert len(got["claude"]) == sum(len(r["points"]) for r in cal) >= 30   # no point lost to a key edit
     assert len(got["user"]) >= 7
+
+
+def test_rejudge_grades_only_the_unjudged_answers_and_the_run_round_trips(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from eval import rejudge as rj
+    from eval.runner import JudgePanel, load_results, write_run
+    scen = {i: {**SCEN, "id": i} for i in ("T1", "T2")}
+    det = scoring.deterministic_checks(SCEN, ANSWER, {})
+    done = scoring.combine(SCEN, det, HEDGED)
+    results = [ScenarioResult("T1", True, judged=True, quality=done["quality"], answer=ANSWER, judge=HEDGED,
+                              judge_model="j1"),
+               ScenarioResult("T2", True, judged=False, answer=ANSWER)]
+    asked = []
+
+    async def fake_judge(rt, model, sc, items, attempts=3):
+        asked.append((model, sc["id"]))
+        return HEDGED, 0.001
+    monkeypatch.setattr(rj, "judge", fake_judge)
+    rt = SimpleNamespace(index=SimpleNamespace(pages={}))
+    graded = asyncio.run(rj.rejudge(rt, JudgePanel(primary="j1"), results, scen))
+    assert graded == ["T2"] and asked == [("j1", "T2")]                  # T1 keeps its stored verdict
+    assert results[1].judged and results[1].judge_model == "j1" and results[1].hedged_points == 1
+    assert results[1].quality == results[0].quality and results[1].judge_cost_usd == 0.001
+
+    out = tmp_path / "run.csv"
+    row = write_run(out, summarize(results), list(scen.values()), {"judge": {"primary": "j1"}})
+    assert row["unjudged"] == 0 and row["judge"] == {"primary": "j1"} and "dev" in row["by_split"]
+    back = load_results(out)
+    assert [(r.id, r.judged, r.quality, r.judge) for r in back] == [(r.id, r.judged, r.quality, r.judge)
+                                                                     for r in results]

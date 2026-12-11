@@ -128,7 +128,7 @@ def evaluate_main():
     args = ap.parse_args()
 
     from app.runtime import build_runtime
-    from eval.runner import evaluate, load_scenarios, summarize, write_results_csv
+    from eval.runner import evaluate, load_scenarios, write_run
 
     s = settings().model_copy(update={"max_queue_wait_s": args.queue_wait})
     scenarios = load_scenarios(ROOT / args.eval, args.split)
@@ -151,29 +151,10 @@ def evaluate_main():
     except BudgetExceeded as e:
         sys.exit(f"evaluation stopped: {e}")
     out = ROOT / args.out
-    write_results_csv(out, summary)
-    with open(out.with_suffix(".answers.jsonl"), "w") as f:   # full answers, for inspection
-        for r in summary.results:
-            f.write(json.dumps({"id": r.id, "ok": r.ok, "error": r.error, "answer": r.answer,
-                                "judge": r.judge, "trace": r.trace}) + "\n")
-    row = summary.row()
-    row["models"] = {k: v.chain[:1] for k, v in rt.planner.selection.items()}
-    row["judge"] = {"primary": panel.primary, "alternate": panel.alternate}
-    row["eval_spend_usd"] = round(rt.ledger.spent_usd, 6)
-    split_of = {sc["id"]: sc.get("split", "dev") for sc in scenarios}
-    keys = ("n", "ok", "unjudged", "quality", "accuracy", "citation_recall", "hallucination_rate", "hedging_rate",
-            "violations", "cost_per_answer", "ci95")
-    row["by_split"] = {}
-    for sp in sorted(set(split_of.values())):
-        part = summarize([r for r in summary.results if split_of.get(r.id) == sp]).row()
-        row["by_split"][sp] = {k: part[k] for k in keys}
-    cats = {sc["id"]: sc.get("category", []) for sc in scenarios}
-    row["by_category"] = {}
-    for cat in sorted({c for cs in cats.values() for c in cs}):
-        part = summarize([r for r in summary.results if cat in cats.get(r.id, [])]).row()
-        row["by_category"][cat] = {k: part[k] for k in keys}
-    row["run"] = run_meta
-    (out.with_suffix(".summary.json")).write_text(json.dumps(row, indent=2))
+    row = write_run(out, summary, scenarios, {
+        "models": {k: v.chain[:1] for k, v in rt.planner.selection.items()},
+        "judge": {"primary": panel.primary, "alternate": panel.alternate},
+        "eval_spend_usd": round(rt.ledger.spent_usd, 6), "run": run_meta})
     print(json.dumps(row, indent=2))
     print(f"per-scenario results: {out}")
 
