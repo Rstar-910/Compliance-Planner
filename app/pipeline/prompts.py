@@ -169,7 +169,8 @@ def verify_user(claims: list[dict], as_of=None) -> str:
     return head + "Claims:\n" + json.dumps(claims, ensure_ascii=False, indent=1)
 
 
-JSON_REPAIR = "Your previous reply was not a valid JSON object. Reply again with ONLY the JSON object, no prose."
+JSON_REPAIR = ("Your previous reply was not a valid JSON object (it may have been cut off at the length limit). Reply "
+               "again with ONLY the complete JSON object, no prose: keep the same items, in shorter wording.")
 
 
 def draft_expand(n_items: int, n_issues: int) -> str:

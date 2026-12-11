@@ -3,7 +3,8 @@ steps:
   understand:
     max_tokens: 500
   draft:
-    max_tokens: 4000      # models with tight per-minute token limits cap this via max_output_tokens
+    max_tokens: 6000      # usually ~1,700 used; at 4,000 the longest drafts (with neighbours) were cut off
+                          # mid-JSON. Models with tight per-minute token limits cap this via max_output_tokens
   verify:
     max_tokens: 1500
     context_chars: 200    # source text shown on each side of a short quote (lets a heading quote be judged)
