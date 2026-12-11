@@ -111,7 +111,7 @@ docker compose run --rm planner python -m optimize --eval eval/scenarios.jsonl -
 ```
 
 Flags:
-- `--judge <model-id>`: which model grades answers. The default is the strongest available. If the measured model shares a daily quota with the judge, pick a different judge.
+- `--judge <model-id>`: which model grades answers. The default is `judge.model` in `config/pipeline.yaml`; if that model is not in your `models.yaml` or has no key, a usable judge-only model, else the strongest usable model, grades instead, with a warning (see **Judge** below). If the measured model shares a daily quota with the judge, pick a different judge.
 - `--reference <model-id>`: model for the reference run. The default is the priciest healthy model.
 - `--exclude <ids...>`: leave models out of the search.
 - `--dev-size`: size of the first-stage screening set.
@@ -202,6 +202,8 @@ and the interval reaches 0. Treat the reported accuracy as possibly a little gen
 amount.
 
 **Judge.** One fixed judge grades every answer: GPT-OSS-120B on Groq (`judge:` in `config/pipeline.yaml`). An answer drafted by the judge's own model family goes to the alternate judge, so no model grades its own family. If the judge keeps failing, a scenario is reported as unjudged and left out of the means; it never falls back silently to another judge.
+
+With your own `models.yaml` or keys, the configured judge may not exist. `evaluate` and `optimize` then start anyway: a usable `judge_only` model, else the strongest usable model, becomes the judge for the whole run. The run logs a warning, and the report's `judge` entry gives the reason in `note`. Scores graded by different judges are not comparable, so set `judge:` in `config/pipeline.yaml` (or pass `--judge`) to fix your choice.
 
 ### Comparing two runs
 

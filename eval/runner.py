@@ -119,6 +119,7 @@ class JudgePanel:
     alternate: str | None = None
     families: dict[str, str] = field(default_factory=dict)   # model id -> family
     attempts: int = 3                                        # tries on the same judge
+    note: str = ""          # why the judge differs from config/pipeline.yaml (set by the CLI), else empty
 
     def pick(self, draft_model: str | None) -> str:
         fam = self.families.get(draft_model or "")

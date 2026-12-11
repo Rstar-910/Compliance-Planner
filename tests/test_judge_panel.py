@@ -27,3 +27,34 @@ def test_judge_only_models_are_never_serving_fallbacks(tmp_path):
               "j": _m("j", "j", judge_only=True, price_per_million_tokens={"input": 9, "output": 9})}
     sel = load_selection(tmp_path / "none.yaml", models, ["understand", "draft"])
     assert all(s.chain == ["a"] for s in sel.values())
+
+
+def _panel_cfg(tmp_path, judge="cfg-judge", alternate="cfg-alt"):
+    p = tmp_path / "pipeline.yaml"
+    p.write_text(f"judge: {{model: {judge}, alternate: {alternate}}}\n")
+    return p
+
+
+def test_configured_judge_that_cannot_run_is_replaced_with_a_note(tmp_path, monkeypatch, caplog):
+    import pytest
+
+    from app.cli import _judge_panel
+    monkeypatch.delenv("NO_SUCH_KEY", raising=False)
+    price = {"price_per_million_tokens": {"input": 1, "output": 1}}
+    models = {"cheap": _m("cheap", "a/cheap", **price),
+              "strong": _m("strong", "b/strong", price_per_million_tokens={"input": 5, "output": 20}),
+              "cfg-alt": _m("cfg-alt", "c/alt", api_key_env="NO_SUCH_KEY", **price)}
+    # the reviewer's models.yaml lacks our judge and the alternate has no key: the run still starts
+    panel = _judge_panel(models, _panel_cfg(tmp_path), None, None)
+    assert panel.primary == "strong" and panel.alternate is None
+    assert "'cfg-judge' is not in models.yaml" in panel.note and "NO_SUCH_KEY not set" in panel.note
+    assert "grades instead" in caplog.text                          # said out loud, not silent
+    # a usable judge_only model (configured as a judge) is preferred over pipeline models
+    models["j"] = _m("j", "d/judge", judge_only=True, **price)
+    assert _judge_panel(models, _panel_cfg(tmp_path), None, None).primary == "j"
+    # a judge the user names explicitly must be usable: no silent substitution
+    with pytest.raises(SystemExit):
+        _judge_panel(models, _panel_cfg(tmp_path), "cfg-alt", None)
+    # the configured judge, when usable, is used as is, with no note
+    ok = _judge_panel(models, _panel_cfg(tmp_path, judge="cheap", alternate="strong"), None, None)
+    assert (ok.primary, ok.alternate, ok.note) == ("cheap", "strong", "")

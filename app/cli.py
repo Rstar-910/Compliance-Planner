@@ -44,20 +44,57 @@ def _strongest(models) -> str:
     return max(avail, key=lambda m: p(m).input + 3 * p(m).output)
 
 
+def _fallback_judge(models) -> str:
+    """A judge when the configured one cannot be used: a usable judge_only model (configured to judge),
+    else the strongest usable pipeline model."""
+    judges = [m for m, c in models.items() if c.available and c.judge_only]
+    if judges:
+        p = {m: models[m].price_per_million_tokens for m in judges}
+        return max(judges, key=lambda m: p[m].input + 3 * p[m].output)
+    return _strongest(models)
+
+
 def _judge_panel(models, pipeline_path, judge: str | None, alternate: str | None):
-    """The eval judge: config/pipeline.yaml `judge:` (CLI flags override). One fixed model, plus an
-    alternate that grades answers drafted by the primary judge's own model family."""
+    """The eval judge: --judge / --judge-alt if given, else config/pipeline.yaml `judge:`. One fixed model,
+    plus an alternate that grades answers drafted by the primary judge's own model family.
+
+    A judge named on the command line must be usable. A judge from pipeline.yaml that is not in
+    models.yaml or has no API key (someone running with their own models and keys) is replaced by
+    _fallback_judge, with a warning; the alternate is then dropped if unusable. The run's report records
+    which judge graded and why (panel.note), so results stay comparable only between equal judges."""
     from eval.runner import JudgePanel
     cfg = load_pipeline(pipeline_path).get("judge", {}) or {}
-    primary = judge or cfg.get("model") or _strongest(models)
-    alt = alternate or cfg.get("alternate")
-    for m in filter(None, (primary, alt)):
+
+    def problem(m: str) -> str | None:
         if m not in models:
-            sys.exit(f"error: judge model '{m}' is not in models.yaml")
-        if not models[m].available:
-            sys.exit(f"error: judge model '{m}' has no API key ({models[m].api_key_env} not set)")
+            return f"'{m}' is not in models.yaml"
+        return None if models[m].available else f"'{m}' has no API key ({models[m].api_key_env} not set)"
+
+    for flag, m in (("--judge", judge), ("--judge-alt", alternate)):
+        if m and problem(m):
+            sys.exit(f"error: {flag} {problem(m)}")
+    notes = []
+    primary = judge or cfg.get("model")
+    if not primary or problem(primary):
+        fallback = _fallback_judge(models)
+        if primary:
+            notes.append(f"configured judge {problem(primary)}: {fallback} grades instead")
+        primary = fallback
+    alt = alternate or cfg.get("alternate")
+    if alt and problem(alt):
+        notes.append(f"alternate judge {problem(alt)}: none used")
+        alt = None
+    if alt == primary:
+        alt = None
+    for n in notes:
+        log.warning("judge: %s (set judge: in config/pipeline.yaml, or pass --judge)", n)
     return JudgePanel(primary=primary, alternate=alt, attempts=int(cfg.get("attempts", 3)),
-                      families={k: v.family_name for k, v in models.items()})
+                      families={k: v.family_name for k, v in models.items()}, note="; ".join(notes))
+
+
+def _judge_record(panel) -> dict:
+    """How a report states its judge."""
+    return {"primary": panel.primary, "alternate": panel.alternate, **({"note": panel.note} if panel.note else {})}
 
 
 # ---------------------------------------------------------------- ingest
@@ -153,7 +190,7 @@ def evaluate_main():
     out = ROOT / args.out
     row = write_run(out, summary, scenarios, {
         "models": {k: v.chain[:1] for k, v in rt.planner.selection.items()},
-        "judge": {"primary": panel.primary, "alternate": panel.alternate},
+        "judge": _judge_record(panel),
         "eval_spend_usd": round(rt.ledger.spent_usd, 6), "run": run_meta})
     print(json.dumps(row, indent=2))
     print(f"per-scenario results: {out}")
@@ -250,7 +287,7 @@ def optimize_main():
     ref = next((t for t in search.trials if t.status == "reference"), None)
     chosen = next((t for t in reversed(search.trials) if t.stage == "full" and t.combo == result.selected), ref)
     meta = {"min_quality": args.min_quality, "met_bar": result.met_bar,
-            "judge": {"primary": panel.primary, "alternate": panel.alternate},
+            "judge": _judge_record(panel),
             "search_spend_usd": round(ledger.spent_usd, 6),
             "reference_cost_per_answer": ref.cost_per_answer if ref else None,
             "selected_cost_per_answer": chosen.cost_per_answer if chosen else None,
