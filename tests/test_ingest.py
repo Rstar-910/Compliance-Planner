@@ -246,3 +246,17 @@ def test_built_index_keeps_known_hard_passages():
     assert "Prior to the substitution" not in pages[("14", 1)]
     lone = re.compile(r"^\(?([0-9]{1,2}(\.[0-9]+)*|[a-zA-Z]|[ivxlc]{1,6})[.)]$")
     assert sum(bool(lone.match(ln.strip())) for t in pages.values() for ln in t.split("\n")) < 20
+
+
+def test_matched_quotes_come_back_exactly_as_the_source_has_them():
+    """The match is made on normalised text (case, curly quotes, dashes, line-break hyphens), but the quote
+    returned to the user must be the source's own text: a reviewer checks quotes against the PDF."""
+    from app.pipeline.verify import find_quote
+    page = ("informs all market participants that:\n1. The Static IP is intended only for ‘Tech-savvy Retail\n"
+            "Investors’ who develop (As per SEBI circular SEBI/HO/MIRSD/MIRSD-\nPoD/P/CIR/2025/13) – see")
+    model_quote = ("the static ip is intended only for 'tech-savvy retail investors' who develop "
+                   "(as per sebi circular sebi/ho/mirsd/mirsd-pod/p/cir/2025/13) - see")
+    got = find_quote(model_quote, page)
+    assert got == ("The Static IP is intended only for ‘Tech-savvy Retail Investors’ who develop "
+                   "(As per SEBI circular SEBI/HO/MIRSD/MIRSD- PoD/P/CIR/2025/13) – see")
+    assert find_quote("Static IP is intended only for 'Tech-savy Retail Investors'", page).startswith("Static IP")

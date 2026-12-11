@@ -49,8 +49,42 @@ def find_quote(quote: str, text: str, threshold: float = QUOTE_THRESHOLD) -> str
     return _exact_span(text, t[al.dest_start:al.dest_end]) or _display(quote)
 
 
+def _norm_map(s: str) -> tuple[str, list[int]]:
+    """norm(s), plus for each of its characters the index in `s` it came from."""
+    chars: list[str] = []
+    pos: list[int] = []
+    for i, ch in enumerate(s):
+        for c in unicodedata.normalize("NFKC", ch).translate(_TRANS).lower():
+            chars.append(c)
+            pos.append(i)
+    out: list[str] = []
+    out_pos: list[int] = []
+    k = 0
+    while k < len(chars):
+        if chars[k].isspace():
+            start = k
+            while k < len(chars) and chars[k].isspace():
+                k += 1
+            if out and out[-1] != "-":           # "-\s+" -> "-", other whitespace runs -> " "
+                out.append(" ")
+                out_pos.append(pos[start])
+            continue
+        out.append(chars[k])
+        out_pos.append(pos[k])
+        k += 1
+    while out and out[-1] == " ":
+        out.pop()
+        out_pos.pop()
+    return "".join(out), out_pos
+
+
 def _exact_span(original: str, normalized_span: str) -> str | None:
-    """Map a span found in normalized text back to the original text (best effort)."""
+    """Map a span found in normalized text back to the original text: the returned quote keeps the source's
+    case, curly quotes, dashes and line-break hyphens (only whitespace runs are collapsed)."""
+    t, pos = _norm_map(original)
+    i = t.find(normalized_span) if normalized_span and t == norm(original) else -1
+    if i >= 0:
+        return _display(original[pos[i]: pos[i + len(normalized_span) - 1] + 1])
     words = normalized_span.split()
     if not words:
         return None
