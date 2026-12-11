@@ -140,6 +140,7 @@ def _run_metadata(s, args) -> dict:
         commit, dirty = None, None
     return {"started_utc": datetime.now(UTC).isoformat(timespec="seconds"), "git_commit": commit,
             "uncommitted_changes": dirty, "eval_file": args.eval, "split": args.split, "limit": args.limit,
+            "ids": getattr(args, "ids", "") or None,
             "cache": args.cache, "config_sha256": {p.name: sha(p) for p in (s.models_path, s.pipeline_path,
                                                                            s.selected_path)},
             "scenarios_sha256": sha(ROOT / args.eval)}
@@ -151,6 +152,7 @@ def evaluate_main():
     ap.add_argument("--eval", default="eval/scenarios.jsonl")
     ap.add_argument("--out", default="reports/eval.csv")
     ap.add_argument("--limit", type=int, default=0, help="only the first N scenarios")
+    ap.add_argument("--ids", default="", help="only these scenario ids, comma-separated (e.g. to re-run a few)")
     ap.add_argument("--split", default="all", choices=["dev", "held_out", "all"],
                     help="which scenarios: dev (tuned on), held_out (never tuned on) or all (reported per split)")
     ap.add_argument("--judge", default=None, help="judge model id (default: pipeline.yaml judge.model)")
@@ -169,6 +171,12 @@ def evaluate_main():
 
     s = settings().model_copy(update={"max_queue_wait_s": args.queue_wait})
     scenarios = load_scenarios(ROOT / args.eval, args.split)
+    if args.ids:
+        wanted = {i.strip() for i in args.ids.split(",") if i.strip()}
+        unknown = wanted - {sc["id"] for sc in scenarios}
+        if unknown:
+            sys.exit(f"error: unknown scenario id(s) for split '{args.split}': {', '.join(sorted(unknown))}")
+        scenarios = [sc for sc in scenarios if sc["id"] in wanted]
     if args.limit:
         scenarios = scenarios[: args.limit]
     run_meta = _run_metadata(s, args)
