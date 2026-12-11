@@ -62,6 +62,9 @@ class ModelConfig(BaseModel):
     # Optional knobs (all have safe defaults):
     timeout_s: float = Field(default_factory=llm_timeout_s, gt=0)   # default: LLM_TIMEOUT_S (60)
     max_output_tokens: int = Field(default=4096, gt=0)
+    # Tokens the model accepts per call (prompt + output). Unset = large enough. When set, the planner sends
+    # fewer excerpts to fit it, and the router skips the model for any request that would not fit.
+    context_window: int | None = Field(default=None, gt=0)
     json_mode: bool = True                 # send response_format=json_object (OpenAI API only)
     max_tokens_param: str = "max_tokens"   # some OpenAI models want "max_completion_tokens"
     temperature: float | None = 0.0

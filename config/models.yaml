@@ -168,4 +168,6 @@ models:
   #   model: qwen3:8b
   #   price_per_million_tokens: {input: 0.0, output: 0.0}
   #   limits: {requests_per_minute: 60, tokens_per_minute: 1000000, max_concurrency: 2}
+  #   context_window: 8192      # tokens the server gives the model; the planner sizes the draft prompt to fit
+  #   max_output_tokens: 2000   # a smaller output cap leaves more of the window for excerpts
   #   timeout_s: 180

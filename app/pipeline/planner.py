@@ -26,6 +26,11 @@ log = logging.getLogger("planner")
 
 SKIP = "skip"
 STEPS = ["understand", "draft", "verify"]
+# For a model with a context_window: the repair and expand retries echo at most this much of the model's
+# reply, and the draft prompt leaves room for that echo (in estimated tokens), so a retry still fits.
+_ECHO_CHARS_SMALL = 3000
+_RETRY_HEADROOM = 1200
+_MIN_EXCERPTS = 3
 
 
 class PipelineError(Exception):
@@ -73,6 +78,41 @@ class Planner:
     def _max_tokens(self, step: str) -> int:
         return int(self.cfg.get("steps", {}).get(step, {}).get("max_tokens", 2000))
 
+    def _window(self, chain: list[str], step: str) -> tuple[int | None, int]:
+        """(context_window, output cap) of the first model in the chain that can run: the model the prompt is
+        sized for. A smaller fallback is skipped by the router for a prompt it cannot hold."""
+        for m in chain:
+            cfg = self.router.models.get(m)
+            if cfg is not None and cfg.available:
+                return cfg.context_window, min(self._max_tokens(step), cfg.max_output_tokens)
+        return None, self._max_tokens(step)
+
+    def _echo_chars(self, chain: list[str], step: str) -> int:
+        return _ECHO_CHARS_SMALL if self._window(chain, step)[0] else 6000
+
+    def _fit_excerpts(self, scenario: str, analysis: dict, retrieved: list, chain: list[str], stats: dict):
+        """Render the excerpts; with a context_window on the draft model, drop the lowest-ranked excerpts until
+        the draft prompt, its output cap and a retry's echo fit. Returns (retrieved kept, excerpts, labels)."""
+        def render(rs):
+            return prompts.format_excerpts(rs, self.index.authority_order, self.index.as_of, self.index.registry)
+
+        def size(excerpts: str) -> int:
+            return ChatRequest(messages=[{"role": "system", "content": prompts.DRAFT_SYSTEM},
+                                         {"role": "user", "content": prompts.draft_user(scenario, analysis, excerpts)}]
+                               ).estimate_input_tokens()
+        excerpts, labels = render(retrieved)
+        window, max_out = self._window(chain, "draft")
+        if not window:
+            return retrieved, excerpts, labels
+        room, n = window - max_out - _RETRY_HEADROOM, len(retrieved)
+        while n > _MIN_EXCERPTS and size(excerpts) > room:
+            n -= 1
+            excerpts, labels = render(retrieved[:n])
+        if n < len(retrieved):
+            stats["excerpts_cut_for_context"] = len(retrieved) - n
+            log.info("draft: %d of %d excerpts kept to fit a %d-token context window", n, len(retrieved), window)
+        return retrieved[:n], excerpts, labels
+
     async def _json_step(self, step: str, chain: list[str], system: str, user: str,
                          budget: RequestBudget, models_used: list) -> dict:
         req = ChatRequest(messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -84,7 +124,8 @@ class Planner:
         except ValueError:
             log.warning("step=%s model=%s returned invalid JSON; repairing", step, res.model_id)
         # One repair attempt on the same model that answered, then the rest of the chain.
-        repair = ChatRequest(messages=req.messages + [{"role": "assistant", "content": res.text[:6000]},
+        repair = ChatRequest(messages=req.messages + [{"role": "assistant",
+                                                       "content": res.text[:self._echo_chars(chain, step)]},
                                                       {"role": "user", "content": prompts.JSON_REPAIR}],
                              max_tokens=self._max_tokens(step), json_mode=True)
         rest = [res.model_id] + [m for m in chain if m != res.model_id]
@@ -107,8 +148,9 @@ class Planner:
         items, n_issues = n("plan") + n("not_allowed"), len(analysis.get("issues") or [])
         if items > 2 or n_issues < 3:
             return draft
+        echo = json.dumps(draft)[:self._echo_chars(chain, "draft")]
         req = ChatRequest(messages=[{"role": "system", "content": system}, {"role": "user", "content": user},
-                                    {"role": "assistant", "content": json.dumps(draft)[:6000]},
+                                    {"role": "assistant", "content": echo},
                                     {"role": "user", "content": prompts.draft_expand(items, n_issues)}],
                           max_tokens=self._max_tokens("draft"), json_mode=True)
         try:
@@ -140,8 +182,7 @@ class Planner:
 
         # 2. retrieve (CPU-bound embedding -> worker thread, keeps the event loop responsive)
         retrieved = await asyncio.to_thread(self.retriever.search, [scenario] + queries)
-        excerpts, labels = prompts.format_excerpts(retrieved, self.index.authority_order, self.index.as_of,
-                                                   self.index.registry)
+        retrieved, excerpts, labels = self._fit_excerpts(scenario, analysis, retrieved, sel["draft"].chain, stats)
 
         # 3. draft
         draft = await self._json_step("draft", sel["draft"].chain, prompts.DRAFT_SYSTEM,

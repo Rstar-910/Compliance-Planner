@@ -418,3 +418,50 @@ def test_not_covered_statements_are_open_questions_never_plan_items():
     assert [i["step"] for i in keep] == ["Register each algo with the exchange through the broker.",
                                         "Brokers do not need to register below 10 OPS."]
     assert len(moved) == 2
+
+
+# ---------------------------------------------------------------- small context windows
+class SizeRecorder(FakeLLM):
+    """FakeLLM that records (model, estimated input tokens, output cap) of every draft request."""
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.drafts: list[tuple[str, int, int]] = []
+
+    async def __call__(self, http, cfg, req):
+        if any("Excerpts:" in m["content"] for m in req.messages):
+            self.drafts.append((cfg.id, req.estimate_input_tokens(), min(req.max_tokens, cfg.max_output_tokens)))
+        return await super().__call__(http, cfg, req)
+
+
+def small_models_yaml(tmp_path, window):
+    p = tmp_path / "small_models.yaml"
+    p.write_text(f"""
+models:
+  - {{id: local, api: openai, base_url: http://x/v1, api_key_env: null, model: local, context_window: {window},
+     price_per_million_tokens: {{input: 0, output: 0}}, limits: {{requests_per_minute: 1000, tokens_per_minute: 10000000}}}}
+""")
+    return p
+
+
+async def test_draft_prompt_is_cut_to_fit_a_small_context_window(index, tmp_path):
+    rec = SizeRecorder()
+    rt = runtime(index, small_models_yaml(tmp_path, 9000), tmp_path, rec)
+    out = await rt.planner.plan(SCENARIO, RequestBudget(cap_usd=1.0), trace=True)
+    assert out["plan"]                                                   # still answers
+    model, est_in, max_out = rec.drafts[0]
+    assert est_in + max_out <= 9000                                      # the prompt the model got fits
+    # a window large enough for everything cuts nothing; the small one kept the top-ranked excerpts only
+    rt2 = runtime(index, small_models_yaml(tmp_path, 10**7), tmp_path, FakeLLM())
+    full = await rt2.planner.plan(SCENARIO, RequestBudget(cap_usd=1.0), trace=True)
+    assert "excerpts_cut_for_context" not in full["usage"]["verification"]
+    kept, every = out["_trace"]["retrieved"], full["_trace"]["retrieved"]
+    cut = out["usage"]["verification"]["excerpts_cut_for_context"]
+    assert cut > 0 and len(kept) + cut == len(every)
+    assert [r["chunk_id"] for r in kept] == [r["chunk_id"] for r in every[:len(kept)]]
+
+
+async def test_a_model_too_small_for_any_draft_gives_a_clear_error(index, tmp_path):
+    rt = runtime(index, small_models_yaml(tmp_path, 2500), tmp_path, FakeLLM())
+    r = await call_api(rt, {"scenario": SCENARIO})
+    assert r.status_code == 502 and r.json()["error"]["type"] == "upstream_error"
+    assert "context_window is 2,500" in r.json()["error"]["message"]

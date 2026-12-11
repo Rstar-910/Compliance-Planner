@@ -438,3 +438,22 @@ async def test_timeout_is_retried_only_when_no_other_model_is_left():
     r, fake = router([mk("a"), mk("b")], {"a": [LLMTimeout("t")], "b": ["ok"]})
     assert (await r.chat("s", ["a", "b"], REQ, RequestBudget(None))).model_id == "b"
     assert fake.calls == ["a", "b"]                                      # one timeout, then the fallback
+
+
+async def test_model_whose_context_window_is_too_small_is_skipped_before_any_spend():
+    called = []
+
+    async def call(http, cfg, req):
+        called.append(cfg.id)
+        return "{}", 10, 5
+
+    small, big = mk("small", context_window=150), mk("big")        # REQ needs ~124 input + 100 output tokens
+    ledger = BudgetLedger(1.0)
+    router = LLMRouter({"small": small, "big": big}, ledger, call=call)
+    res = await router.chat("draft", ["small", "big"], REQ, RequestBudget(cap_usd=1.0))
+    assert res.model_id == "big" and called == ["big"]                # small was never sent a cut-off prompt
+    assert not router.breakers["small"].consecutive                   # and is not counted as a failure
+    with pytest.raises(AllModelsFailed) as ei:
+        await router.chat("draft", ["small"], REQ, RequestBudget(cap_usd=1.0))
+    assert "context_window is 150" in ei.value.public_summary()        # the client is told why
+    assert called == ["big"] and ledger.reserved_usd == 0

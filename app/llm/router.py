@@ -39,6 +39,7 @@ from app.llm.types import (
     BudgetExceeded,
     ChatRequest,
     ChatResult,
+    ContextTooSmall,
     DailyQuotaExceeded,
     JSONGenerationError,
     LLMError,
@@ -208,6 +209,10 @@ class LLMRouter:
 
         max_out = min(req.max_tokens, cfg.max_output_tokens)
         est_in = req.estimate_input_tokens()
+        if cfg.context_window and est_in + max_out > cfg.context_window:
+            # A provider would cut such a prompt silently (or reject it): use another model instead.
+            raise ContextTooSmall(f"{cfg.id}: request needs ~{est_in + max_out:,} tokens (input estimate + output "
+                                  f"cap) but its context_window is {cfg.context_window:,}")
 
         if self.cache is not None:
             k = ResponseCache.key(cfg, req)

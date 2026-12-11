@@ -74,7 +74,7 @@ models:
     model: llama-3.1-8b-instant
     price_per_million_tokens: {input: 0.05, output: 0.08}
     limits: {requests_per_minute: 30, tokens_per_minute: 6000}
-    # optional: timeout_s, max_output_tokens, json_mode, max_tokens_param, temperature,
+    # optional: timeout_s, max_output_tokens, context_window, json_mode, max_tokens_param, temperature,
     #           extra_body (merged into the request), limits.max_concurrency,
     #           limits.tokens_per_day (free-tier daily caps: the router and optimizer stay under them)
 ```
@@ -86,6 +86,7 @@ How models are handled:
 - **Environment expansion:** `${VAR:-default}` is expanded, e.g. for an Ollama host.
 - **No vendor SDKs:** both protocols are plain HTTP, so any OpenAI-compatible endpoint works by changing `base_url`. Examples: Groq, Gemini, OpenRouter, vLLM, Ollama.
 - **Prices:** the listed prices drive cost accounting, the caps and the optimizer, so set them to your provider's list prices.
+- **Context window** (optional `context_window`, in tokens): the draft prompt holds up to 28 excerpts, about 8.7k input tokens by our conservative estimate, plus a 4,000-token output cap. For a model with a smaller window, set `context_window`. The planner then sends only the top-ranked excerpts that fit, leaving room for the output and one retry, and the router skips the model for any request it cannot hold, instead of sending a prompt the provider would cut off. With the defaults, a 16k window keeps all 28 excerpts and an 8k window keeps 6; a lower `max_output_tokens` leaves room for more. Without `context_window`, nothing is trimmed.
 
 **Which model runs each step** is in `config/selected.yaml`, written by `optimize`:
 - Each step has a primary model plus ordered fallbacks:
@@ -242,7 +243,7 @@ two judge models and reports per-point agreement.
 | 429 `rate_limited` with `Retry-After` | Every model in the chain is at its configured `limits`, and none frees up before the request timeout. Wait `Retry-After` seconds, send fewer requests at once, or raise `limits` to what your provider plan allows. |
 | 402 `budget_exceeded` | The next call could cross the request cap (`max_cost_usd`, at most `PER_REQUEST_CAP_USD`, default $0.05) or the total budget (`TOTAL_BUDGET_USD`). `GET /v1/usage` shows the spend. Total spend persists in the `state` volume across restarts; `docker compose down -v` resets it. |
 | 504 `upstream_timeout`, or slow answers | Reasoning models take 40–90 s per answer here. Raise `LLM_TIMEOUT_S` (per call, default 60) and `REQUEST_TIMEOUT_S` (per request, default 180), or choose faster models. |
-| Poor answers from a small local model | The draft prompt holds 28 excerpts, about 8k input tokens. A model with a smaller context window sees a cut-off prompt: lower `retrieval.max_chunks` in `config/pipeline.yaml`, or raise the model's context length in its server's settings. |
+| Poor answers from a small local model | The draft prompt holds 28 excerpts, about 8.7k input tokens. Set the model's `context_window` in `config/models.yaml` so the planner sends only what fits (see **Context window** above), or raise the model's context length in its server's settings. A 502 saying "context_window is …" means no model in the chain can hold even 3 excerpts plus its output cap: lower `max_output_tokens` or use a larger model. |
 | Docker can't reach a local Ollama | Compose sets `OLLAMA_BASE_URL` to `http://host.docker.internal:11434/v1` (reachable on Linux through `host-gateway`). Uncomment the Ollama entry in `config/models.yaml`, which uses that variable as its `base_url`. |
 | `evaluate` or `optimize` warns "configured judge … grades instead" | The judge in `config/pipeline.yaml` is not in your `models.yaml` or has no key, so another model grades. Set `judge:` there or pass `--judge`. Scores from different judges are not comparable. |
 | A slow first start, or "index missing or stale - building it now" | The index is built with the image (`docker compose up --build`; OCR of about 640 pages takes 10–15 min). Locally, `ingest` builds it, and the service rebuilds a missing or stale one on start. `OCR_MODE=off` skips OCR: faster, but text missing from some PDFs' text layers (e.g. doc 03) is lost. |

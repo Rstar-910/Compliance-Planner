@@ -90,6 +90,12 @@ class ModelUnavailable(LLMError):
     kind = "unavailable"
 
 
+class ContextTooSmall(LLMError):
+    """The request would not fit the model's context_window: skip the model rather than send a prompt it
+    would cut off."""
+    kind = "context_too_small"
+
+
 class BudgetExceeded(Exception):
     def __init__(self, scope: str, needed: float, remaining: float):
         self.scope = scope  # "request" or "total"
@@ -129,8 +135,8 @@ class AllModelsFailed(Exception):
         (Provider responses can echo request details; the full detail goes to the redacted log.)"""
         parts = []
         for m, e in self.errors[-6:]:
-            if isinstance(e, ModelUnavailable):
-                parts.append(str(e))                     # "<model>: env var X not set": names, no values
+            if isinstance(e, (ModelUnavailable, ContextTooSmall)):
+                parts.append(str(e))                     # our own text (names and sizes), never provider text
             else:
                 status = getattr(e, "status", None)
                 parts.append(f"{m}: {getattr(e, 'kind', type(e).__name__)}" + (f" (HTTP {status})" if status else ""))
