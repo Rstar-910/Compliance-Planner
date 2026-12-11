@@ -372,15 +372,15 @@ docker compose run --rm planner pytest            # the same server suite inside
 
 | Test | Result |
 |---|---|
-| 30 / 50 parallel requests, 2 models at 40 requests and 60k tokens per window | all 200; peak per window: 40 requests / 56,255 tokens (limit 40 / 60,000); server total = sum of `X-Cost-USD` |
-| Primary model failing (500s, 429s with `Retry-After`, hangs past its timeout) | 30 of 30 answered; steps served {'a': 34, 'b': 56} |
+| 30 / 50 parallel requests, 2 models at 40 requests and 60k tokens per window | all 200; peak per window: 40 requests / 53,333 tokens (limit 40 / 60,000); server total = sum of `X-Cost-USD` |
+| Primary model failing (500s, 429s with `Retry-After`, hangs past its timeout) | 30 of 30 answered; steps served {'a': 30, 'b': 60} |
 | All providers down / all timing out | 10 × 502 `upstream_error` / 10 × 504 `upstream_timeout` |
-| Total budget runs out mid-load (30 requests, $0.15) | 20 × 200, 10 × 402; 94.6% of the budget used, never crossed |
+| Total budget runs out mid-load (30 requests, $0.15) | 17 × 200, 13 × 402; 93.4% of the budget used, never crossed |
 | More load than capacity (20 requests, 3 calls per window, 3 s timeout) | 3 × 200 (the most that fit), 17 × 429 with `Retry-After` [1, 2, 3]; no 5xx |
 
 Two problems this suite found, and their fixes:
 - **Overload: every request started, none finished.** First-come-first-served queues let each new request's first step jump ahead of the later steps of requests already running. In the over-capacity test, 0 of 20 requests completed, and all paid for their first call. Waiters are now served earliest deadline first, so requests already running finish, and new ones get a 429 before spending anything (3 of 20 complete, the maximum possible).
-- **The budget refused requests while money was left.** Every in-flight call holds its worst-case reservation (a draft reserves about twice what it costs), so concurrent drafts locked out other requests that could have been paid for. A request now waits for those reservations to settle, up to its deadline, instead of getting 402 straight away. With $0.15 and realistic call times, that answered 20 of 30 requests (was 12) and used 95% of the budget (was 60%). The budget is still never crossed.
+- **The budget refused requests while money was left.** Every in-flight call holds its worst-case reservation (a draft reserves about twice what it costs), so concurrent drafts locked out other requests that could have been paid for. A request now waits for those reservations to settle, up to its deadline, instead of getting 402 straight away. With $0.15 and realistic call times, that answered 20 of 30 requests (was 12) and used 95% of the budget (was 60%), measured when the fix went in. Drafts grew in Phase 5, so the latest run answers 17 and uses 93%. The budget is still never crossed.
 
 **Against a running server** (real HTTP, fault-injecting fake provider):
 

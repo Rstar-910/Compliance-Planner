@@ -74,7 +74,7 @@ These problems were found by an in-process load suite (the real app against a fa
   - *Now:* 3 of 20 complete (the maximum possible), and 17 get 429.
 - **The budget refused requests while money was left.** Each in-flight call reserves its worst-case cost, and a draft reserves about twice what it costs. So parallel drafts locked out requests that could have been paid for.
   - *Fix:* a request waits for reservations to settle, up to its deadline.
-  - *Now:* with $0.15 for 30 requests, 20 are answered (was 12) and 95% of the budget is used (was 60%). The budget is never crossed.
+  - *Measured when the fix went in:* with $0.15 for 30 requests, 20 answered instead of 12, using 95% of the budget instead of 60%. The budget is never crossed.
 - **A long `Retry-After` stalled every request for 60 s.** A primary model returned 429 with `Retry-After: 60`, and later steps queued behind it.
   - *Fix:* if the expected wait exceeds the queue limit, the call falls back to the next model at once.
 - **Free-tier surprises.**
