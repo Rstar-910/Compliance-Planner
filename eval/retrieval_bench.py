@@ -1,6 +1,6 @@
 """Offline retrieval benchmark: gold-page recall of the retriever, no LLM calls.
 
-    python -m eval.retrieval_bench [reports/diag_eval.answers.jsonl]
+    python -m eval.retrieval_bench [reports/eval.answers.jsonl]
 
 Uses the understand-step queries recorded in an evaluate run's answers file (so retrieval is
 measured with realistic queries), falling back to the scenario text alone.
@@ -45,7 +45,7 @@ def run(retriever: Retriever, scenarios: list[dict], analyses: dict) -> tuple[fl
 
 
 def main():
-    answers = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "reports/diag_eval.answers.jsonl"
+    answers = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "reports/eval.answers.jsonl"
     analyses = {}
     if answers.exists():
         for line in open(answers):

@@ -10,3 +10,5 @@ build/
 dist/
 reports/cache/
 data/ocr_cache/
+reports/archive/
+reports/*.log

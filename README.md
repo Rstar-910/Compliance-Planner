@@ -252,7 +252,7 @@ scenario ─► understand (LLM: actors, issues, 4-6 search queries)
                     that best matches the claim, still verbatim)
 ```
 
-**What was measured while building this** (dev split, GPT-OSS-120B judge, stricter scoring):
+**What was measured while building this** (dev split, GPT-OSS-120B judge, stricter scoring; earlier runs behind these statements are in [reports/history/](reports/history/README.md)):
 - Phase 5 changes took dev quality from **0.737 to 0.808** (accuracy 0.636 → 0.721, citation recall 0.834 → 0.942); paired gain +0.071 [+0.014, +0.133].
 - Things tried and **not** kept, with the reason:
   - local rerankers (MiniLM, Jina-turbo): no consistent recall gain at any excerpt count, and +4–8 s per request on CPU;
