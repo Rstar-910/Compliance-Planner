@@ -235,7 +235,8 @@ scenario ─► understand (LLM: actors, issues, 4-6 search queries)
 - **Tracked changes (doc 16).** Doc 16 is a redline: deleted text is red with a line through it, and inserted text is underlined. Characters crossed by a line through their middle are dropped (about 142k characters on 175 pages), so only current wording is indexed and clause numbers like `5.5.3.4.4.4.3.4.` become `4.4.3.4.`. The document stays `uncertain` because its legal status is unclear.
 - **Old-wording footnotes (docs 13, 14).** Consolidated regulations keep the old text in footnotes ("Prior to the substitution, clause (f) read as under: …"). Each one is cut at "Prior to …", following it onto the next page if needed, so old wording is never cited as current. The "Substituted by … w.e.f. date" part stays. This removes 22 footnotes per document.
 - **Blank pages are never cited.** A page with fewer than 20 words of content after cleaning produces no chunks, and the verifier rejects any citation to it. This covers about 60 doc 16 pages that were entirely struck out, plus heading-only pages such as doc 14 p.33.
-- **OCR fallback.** Some PDFs show text that is not in their text layer. In doc 03, rule I.h extracts as "should be hosted servers"; the page shows "hosted on brokers' cloud servers". Parts of C.3/C.4 are missing too, and doc 10 is missing sentences on 39 pages. A word-count check misses this, so every PDF page is OCR'd (tesseract, 200 DPI) and aligned word by word with its text layer. A page uses OCR text when OCR finds real words that are nowhere in its text layer (about 70 of 590 pages). "Real" means corpus vocabulary, not letterhead or contents-page noise. Pages changed by the two cleaners above keep their cleaned text unless near-blank, because OCR would bring the removed text back. `data/index/meta.json` lists the OCR'd pages, and `pages.jsonl` records how each page was extracted. OCR output is cached in `data/ocr_cache/`; `OCR_MODE=off` turns it off.
+- **OCR fallback.** Some PDFs show text that is not in their text layer. In doc 03, rule I.h extracts as "should be hosted servers"; the page shows "hosted on brokers' cloud servers". Parts of C.3/C.4 are missing too, and doc 10 is missing sentences on 39 pages. A word-count check misses this, so every PDF page is OCR'd (tesseract, 200 DPI) and aligned word by word with its text layer. A page uses OCR text when OCR finds real words that are nowhere in its text layer (about 70 of 590 pages). "Real" means corpus vocabulary, not letterhead or contents-page noise. Pages changed by the two cleaners above keep their cleaned text unless near-blank, because OCR would bring the removed text back. `data/index/meta.json` lists the OCR'd pages, and `pages.jsonl` records how each page was extracted. OCR output is cached in `data/ocr_cache/`; `OCR_MODE=off` turns it off. OCR depends slightly on the tesseract version: the image's 5.5.0 (Debian) and a local 5.5.5 (Homebrew) produce different text on 44 OCR'd pages (1,403 vs 1,401 chunks), with identical gold-page recall on all three query sets, so the image and a local build give the same retrieval.
+- **Clause numbers.** Most circulars' text layers put a clause number on a line of its own ("1." / "Clients can..."). Extraction joins it back to its text (`ocr.join_markers`, on every page), so the chunker starts a chunk at the clause and quotes keep their number. This cut lone clause-number lines from 992 to 3; the same text through pdfplumber gave the same retrieval, so no second PDF library is needed.
 - Chunks never cross pages, so every citation has an exact page, and they start at clause numbers.
 - Retrieval uses a local ONNX embedding model (fastembed, bge-small), so it needs no embedding API key.
 
@@ -322,11 +323,12 @@ The client provides:
 ## Tests
 
 ```bash
-uv venv && uv pip install -r requirements-dev.txt && uv pip install --no-deps -e .   # pinned versions
+uv venv --python 3.12 && source .venv/bin/activate
+uv pip install -r requirements-dev.txt && uv pip install --no-deps -e .   # pinned versions
 ingest                                            # builds data/index (needed by pipeline and load tests)
 pytest                                            # server: LLM layer, pipeline, API, optimizer, load suite (no network)
 ruff check .                                      # lint (config in pyproject.toml)
-cd client && pip install -e ".[test]" && pytest   # client library
+uv pip install -e "client[test]" && (cd client && pytest)   # client library
 
 docker compose run --rm planner pytest            # the same server suite inside the image
 ```
@@ -368,10 +370,34 @@ The script reports status codes and latency. It also checks `totals_match`: the 
 
 ## Layout
 
+A request's path through the code, in reading order:
+
 ```
-app/llm/        adapters (OpenAI, Anthropic), rate limiter, budget ledger, router (retry/fallback/breaker)
-app/ingest/     extraction, chunking, hybrid index        app/retrieve.py   retrieval + status-aware rerank
-app/pipeline/   prompts, planner, citation verification   app/api.py        FastAPI service
-eval/           scenarios, scoring, runner                optimize/         model search
-client/         pip-installable client                    scripts/          load test, fake provider
+app/api.py                POST /v1/plan: validates input, opens a per-request budget, maps errors to HTTP codes
+app/runtime.py            builds the shared objects once (router, ledger, index, planner) for serve/evaluate/optimize
+app/pipeline/planner.py   Planner.plan(): understand -> retrieve -> draft (-> expand if thin) -> verify
+app/pipeline/prompts.py   the three prompts (understand, draft, verify), kept together for review
+app/retrieve.py           BM25 + embeddings fused with RRF, status-aware rerank, superseded -> replacement
+app/pipeline/verify.py    deterministic quote check against the source page, quote trimming / heading extension
+app/llm/router.py         every model call: rate limit, budget reservation, timeout, retry, breaker, fallback chain
+app/llm/ratelimit.py      per-model requests/min and tokens/min windows (EDF queue, deadline-aware waits)
+app/llm/budget.py         ledger: reserve worst case -> commit actual; per-request and global caps, never overspent
+app/llm/providers.py      the two wire protocols (OpenAI Chat Completions, Anthropic Messages) over httpx
+```
+
+Offline parts:
+
+```
+app/ingest/               extract.py (PDF/DOCX pages) -> clean.py (struck text, superseded footnotes) ->
+                          ocr.py (pages missing words) -> chunk.py -> index.py (BM25 + dense)       [`ingest`]
+data/supersession.yaml    which document replaces or amends which, and from when
+config/                   models.yaml (registry), pipeline.yaml (steps, retrieval, judge), selected.yaml (shipped
+                          models per step), selected.budget.yaml (cheaper profile)
+eval/                     scenarios.jsonl (+ build_scenarios.py), scoring.py, runner.py   [`evaluate`]
+                          stats.py + compare.py (paired run comparison), diagnose.py, retrieval_bench.py,
+                          handcheck.py + judge_agreement.py (judge checks)
+optimize/search.py        per-step model search under the quality bar and a hard budget   [`optimize`]
+client/                   pip-installable Python client (sync + async, typed errors, retries)
+scripts/                  loadtest.py, fake_llm_server.py (fault injection), optimize_until_done.sh (free tiers)
+tests/                    server suite (fake providers, no network); tests/load: the in-process load suite
 ```

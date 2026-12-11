@@ -3,10 +3,12 @@ import io
 import logging
 
 import httpx
+import pytest
 
 from app.llm.types import AllModelsFailed, ModelUnavailable, ProviderError
 from app.logs import MASK, RequestFormatter, redact, request_id
-from tests.test_pipeline_api import SCENARIO, FakeLLM, index, models_yaml, runtime  # noqa: F401  (fixtures below)  # noqa: F401
+from tests.paths import HAS_INDEX
+from tests.test_pipeline_api import SCENARIO, FakeLLM, index, models_yaml, runtime  # noqa: F401  (fixtures below)
 
 KEY = "gsk_live_1234567890abcdefXYZ"
 
@@ -54,6 +56,7 @@ def test_public_error_summary_never_contains_provider_text():
     assert "env var NV_API_KEY not set" in public
 
 
+@pytest.mark.skipif(not HAS_INDEX, reason="index not built (run `ingest`)")
 async def test_log_lines_during_a_request_carry_its_id(index, models_yaml, tmp_path):  # noqa: F811
     from app.api import create_app
     stream = io.StringIO()
