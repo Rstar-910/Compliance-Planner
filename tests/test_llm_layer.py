@@ -295,21 +295,38 @@ async def test_daily_quota_429_is_detected_and_model_skipped_afterwards():
     assert ei.value.kind == "quota_exhausted"
 
 
-async def test_provider_json_rejection_retries_without_json_mode():
+async def test_provider_json_rejection_retries_without_json_mode_and_charges_both_attempts():
     import json
+
+    from app.llm.types import JSONGenerationError
     bodies = []
+    rejected = "x" * 300   # Groq returns the output it rejected: ~100 tokens that may be billed
 
     def handler(request):
         body = json.loads(request.read())
         bodies.append(body)
         if "response_format" in body:
-            return httpx.Response(400, text='{"error":{"message":"Failed to generate JSON.","code":"json_validate_failed"}}')
+            return httpx.Response(400, json={"error": {"message": "Failed to generate JSON.",
+                                                       "code": "json_validate_failed", "failed_generation": rejected}})
         return httpx.Response(200, json={"choices": [{"message": {"content": '{"a": 1}'}}],
                                          "usage": {"prompt_tokens": 3, "completion_tokens": 2}})
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    assert await call_openai(client, mk("a"), REQ) == ('{"a": 1}', 3, 2)
-    assert len(bodies) == 2 and "response_format" not in bodies[1]
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    # the adapter reports the rejection (with the generated text's size) instead of retrying on its own
+    with pytest.raises(JSONGenerationError) as ei:
+        await call_openai(http, mk("a"), REQ)
+    assert ei.value.generated_tokens == 100
+    # the router retries without JSON mode, as a second attempt with its own reservation
+    bodies.clear()
+    ledger = BudgetLedger(1.0)
+    router = LLMRouter({"a": mk("a")}, ledger, http=http, policy=RetryPolicy(base_delay_s=0.001))
+    budget = RequestBudget(cap_usd=1.0)
+    res = await router.chat("draft", ["a"], REQ, budget)
+    assert res.text == '{"a": 1}' and len(bodies) == 2 and "response_format" not in bodies[1]
+    first, second = budget.calls
+    assert first.model_id == "a(json_failed)" and first.output_tokens == 100   # the rejected attempt is charged
+    assert (second.input_tokens, second.output_tokens) == (3, 2)
+    assert ledger.spent_usd == pytest.approx(first.cost_usd + second.cost_usd) and ledger.reserved_usd == 0
 
 
 # ---------------------------------------------------------------- waiting for capacity

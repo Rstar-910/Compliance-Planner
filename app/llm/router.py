@@ -20,6 +20,7 @@ If every model fails, raise AllModelsFailed whose `.kind` drives the HTTP status
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import json
 import logging
@@ -39,6 +40,7 @@ from app.llm.types import (
     ChatRequest,
     ChatResult,
     DailyQuotaExceeded,
+    JSONGenerationError,
     LLMError,
     LLMTimeout,
     ModelUnavailable,
@@ -216,6 +218,7 @@ class LLMRouter:
                 return ChatResult(hit["text"], hit["in"], hit["out"], cfg.id, cost, hit.get("ms", 0.0), cached=True)
 
         last: LLMError | None = None
+        send = req   # what is sent; differs from req only after a provider JSON-mode rejection
         for attempt in range(self.policy.max_attempts):
             worst_case = cfg.cost(est_in, max_out)
             reservation = await self.ledger.reserve(worst_case, budget)  # may raise BudgetExceeded
@@ -239,10 +242,10 @@ class LLMRouter:
                     if sem:
                         async with sem:
                             text, in_tok, out_tok = await asyncio.wait_for(
-                                self._call(self.http, cfg, req), cfg.timeout_s * 1.2 + 0.5)
+                                self._call(self.http, cfg, send), cfg.timeout_s * 1.2 + 0.5)
                     else:
                         text, in_tok, out_tok = await asyncio.wait_for(
-                            self._call(self.http, cfg, req), cfg.timeout_s * 1.2 + 0.5)
+                            self._call(self.http, cfg, send), cfg.timeout_s * 1.2 + 0.5)
                 except TimeoutError:
                     raise LLMTimeout(f"{cfg.id}: timed out after {cfg.timeout_s}s") from None
                 latency_ms = (time.perf_counter() - t0) * 1000
@@ -263,6 +266,19 @@ class LLMRouter:
                     await self.ledger.commit(reservation, worst_case, est_in, 0, step, cfg.id + "(cancelled)")
                     billed = True
                 raise
+            except JSONGenerationError as e:
+                # The provider rejected the model's output in JSON mode (seen on Groq). The attempt may be
+                # billed: charge its input and the text it generated. Then ask again without JSON mode (our
+                # parser and repair step handle the output), as a new attempt with its own reservation.
+                limiter.reconcile(ev, est_in + e.generated_tokens)
+                await self.ledger.commit(reservation, cfg.cost(est_in, e.generated_tokens), est_in,
+                                         e.generated_tokens, step, cfg.id + "(json_failed)")
+                billed = True
+                last = e
+                if send.json_mode:
+                    send = dataclasses.replace(send, json_mode=False)
+                    attempts.append(f"{cfg.id}:json_failed")
+                    continue
             except LLMTimeout as e:
                 # The provider may still bill a call we gave up on: charge the reservation.
                 await self.ledger.commit(reservation, worst_case, est_in, 0, step, cfg.id + "(timeout)")

@@ -57,7 +57,11 @@ def _raise_for_status(resp: httpx.Response, model_id: str) -> None:
     if s in (408, 409, 425) or s >= 500:  # 529 = Anthropic overloaded
         raise ProviderError(f"{model_id}: {s} {body}", status=s)
     if s == 400 and ("failed to generate json" in resp.text.lower() or "json_validate_failed" in resp.text):
-        raise JSONGenerationError(f"{model_id}: provider rejected output as invalid JSON")
+        try:   # Groq returns the rejected text: it was generated, so it may be billed
+            generated = len(str((resp.json().get("error") or {}).get("failed_generation") or "")) // 3
+        except (ValueError, AttributeError):
+            generated = 0
+        raise JSONGenerationError(f"{model_id}: provider rejected output as invalid JSON", generated_tokens=generated)
     raise BadRequestError(f"{model_id}: {s} {body}")
 
 
@@ -91,15 +95,8 @@ async def call_openai(client: httpx.AsyncClient, cfg: ModelConfig, req: ChatRequ
     if req.json_mode and cfg.json_mode:
         body["response_format"] = {"type": "json_object"}
     body.update(cfg.extra_body)
-    try:
-        data = await _post(client, cfg, url, headers, body)
-    except JSONGenerationError:
-        if "response_format" not in body:
-            raise
-        # Provider-side JSON validation failed (seen on Groq): ask again without JSON mode and let
-        # our own parser/repair handle the output.
-        body.pop("response_format")
-        data = await _post(client, cfg, url, headers, body)
+    # A provider-side JSON rejection raises JSONGenerationError; the router retries without JSON mode.
+    data = await _post(client, cfg, url, headers, body)
     try:
         msg = data["choices"][0]["message"]
     except (KeyError, IndexError, TypeError) as e:

@@ -73,8 +73,13 @@ class BadRequestError(LLMError):
 
 
 class JSONGenerationError(BadRequestError):
-    """The provider itself rejected the model's output as invalid JSON (JSON mode)."""
+    """The provider itself rejected the model's output as invalid JSON (JSON mode). The router charges the
+    attempt (the provider may bill it) and asks again without JSON mode, as a new attempt."""
     kind = "json_failed"
+
+    def __init__(self, msg: str, generated_tokens: int = 0):
+        super().__init__(msg)
+        self.generated_tokens = generated_tokens   # estimated from the rejected output, if the provider sent it
 
 
 class AuthError(BadRequestError):
