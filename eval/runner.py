@@ -53,6 +53,9 @@ class ScenarioResult:
     bad_claims: int = 0
     stale_claims: int = 0
     violations: int = 0            # must_not_include statements the answer asserted
+    hedged_points: int = 0         # plan / not_allowed key points covered only as an open question
+    plan_na_points: int = 0
+    sections: dict = field(default_factory=dict)   # section -> [key points, score sum]
     raw_claims: int = 0
     raw_ungrounded: int = 0
     cost_usd: float = 0.0          # nominal cost (what the call would cost without the cache)
@@ -83,6 +86,8 @@ class EvalSummary:
     judges: dict                   # judge model -> number of answers it graded
     violations: int = 0            # must_not_include statements asserted, over all answers
     violation_rate: float = 0.0    # share of graded answers that asserted at least one
+    hedging_rate: float = 0.0      # share of plan / not_allowed key points covered only as open questions
+    section_accuracy: dict = field(default_factory=dict)   # plan / not_allowed / open_question -> mean score
     results: list[ScenarioResult] = field(default_factory=list)
 
     def row(self) -> dict:
@@ -189,6 +194,7 @@ async def run_one(rt: Runtime, scenario: dict, selection: dict[str, StepSelectio
         citation_recall=scores["citation_recall"],
         hallucination_rate=scores["hallucination_rate"], quality=scores["quality"], claims=scores["claims"],
         bad_claims=scores["bad_claims"], stale_claims=scores["stale_claims"], violations=scores["violations"],
+        hedged_points=scores["hedged_points"], plan_na_points=scores["plan_na_points"], sections=scores["sections"],
         raw_claims=raw_total,
         raw_ungrounded=raw_bad, cost_usd=trace.get("nominal_cost_usd", answer["usage"]["cost_usd"]),
         judge_cost_usd=judge_cost, latency_ms=trace.get("nominal_latency_ms", answer["usage"]["latency_ms"]),
@@ -219,6 +225,16 @@ async def evaluate(rt: Runtime, scenarios: list[dict], panel: JudgePanel,
     return summarize(list(results))
 
 
+def _section_accuracy(results: list[ScenarioResult]) -> dict:
+    tot: dict[str, list[float]] = {}
+    for r in results:
+        for sec, (n, score) in r.sections.items():
+            t = tot.setdefault(sec, [0, 0.0])
+            t[0] += n
+            t[1] += score
+    return {sec: round(score / n, 4) for sec, (n, score) in tot.items() if n}
+
+
 def summarize(results: list[ScenarioResult]) -> EvalSummary:
     ok = [r for r in results if r.ok]
     # Failed answers count as quality 0 so a cheap-but-flaky model can't look good. Answers the
@@ -245,6 +261,9 @@ def summarize(results: list[ScenarioResult]) -> EvalSummary:
         judges=dict(Counter(r.judge_model for r in ok if r.judge_model)),
         violations=sum(r.violations for r in ok),
         violation_rate=(sum(1 for r in graded if r.ok and r.violations) / ng) if ng else 0.0,
+        hedging_rate=(sum(r.hedged_points for r in ok if r.judged) / plan_na) if (plan_na := sum(
+            r.plan_na_points for r in ok if r.judged)) else 0.0,
+        section_accuracy=_section_accuracy([r for r in ok if r.judged]),
         results=results,
     )
 
@@ -252,8 +271,8 @@ def summarize(results: list[ScenarioResult]) -> EvalSummary:
 def write_results_csv(path: Path, summary: EvalSummary) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     cols = ["id", "ok", "error", "judged", "quality", "accuracy", "citation_recall", "hallucination_rate", "claims",
-            "bad_claims", "stale_claims", "violations", "raw_claims", "raw_ungrounded", "cost_usd", "judge_cost_usd",
-            "latency_ms", "models", "judge_model"]
+            "bad_claims", "stale_claims", "violations", "hedged_points", "plan_na_points", "raw_claims",
+            "raw_ungrounded", "cost_usd", "judge_cost_usd", "latency_ms", "models", "judge_model"]
     with open(path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()

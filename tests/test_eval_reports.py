@@ -1,0 +1,93 @@
+"""Eval reporting: hedging and per-section scores, confidence intervals, run comparison (no models)."""
+import csv
+import json
+
+import pytest
+
+from eval import scoring
+from eval.compare import compare
+from eval.runner import ScenarioResult, summarize
+from eval.stats import bootstrap_mean_ci, paired_diff_ci
+
+SCEN = {"id": "T1", "scenario": "x", "category": ["plan"], "split": "dev", "must_include": [
+    {"point": "p1", "section": "plan", "citations": []},
+    {"point": "p2", "section": "not_allowed", "citations": []},
+    {"point": "p3", "section": "open_question", "citations": []}], "must_not_include": [], "stale": []}
+ANSWER = {"plan": [{"step": "s", "why": "w", "citations": []}],
+          "not_allowed": [],
+          "open_questions": [{"question": "is p2 allowed?", "why_unclear": "?"},
+                             {"question": "p3?", "why_unclear": "?"}]}
+# A1 = plan item, A2 / A3 = open questions. The answer asks about p2 instead of saying it is forbidden.
+HEDGED = {"points": [{"n": 1, "evidence": "A1"}, {"n": 2, "evidence": "A2", "section_ok": False},
+                     {"n": 3, "evidence": "A3"}], "items": [], "forbidden": []}
+
+
+def test_a_point_answered_only_as_an_open_question_counts_as_hedged():
+    s = scoring.combine(SCEN, scoring.deterministic_checks(SCEN, ANSWER, {}), HEDGED)
+    assert s["hedged_points"] == 1 and s["plan_na_points"] == 2
+    assert s["sections"] == {"plan": [1, 1.0], "not_allowed": [1, 0.5], "open_question": [1, 1.0]}
+    assert s["accuracy"] == pytest.approx(2.5 / 3, abs=1e-4)   # section scores add up to the accuracy
+
+
+def test_unjudged_answers_have_no_section_scores():
+    s = scoring.combine(SCEN, scoring.deterministic_checks(SCEN, ANSWER, {}), None)
+    assert s["hedged_points"] == 0 and s["sections"] == {}
+
+
+def test_summary_reports_hedging_rate_and_section_accuracy():
+    def res(i, hedged, sections, judged=True):
+        return ScenarioResult(i, True, judged=judged, hedged_points=hedged, plan_na_points=2, sections=sections)
+    out = summarize([res("a", 1, {"plan": [1, 1.0], "not_allowed": [1, 0.5]}),
+                     res("b", 0, {"plan": [2, 1.0]}),
+                     res("c", 2, {"plan": [2, 0.0]}, judged=False)])      # unjudged: left out
+    assert out.hedging_rate == 0.25                                        # 1 of 4 judged plan/na points
+    assert out.section_accuracy == {"plan": round(2 / 3, 4), "not_allowed": 0.5}
+
+
+def test_bootstrap_interval_contains_the_mean_and_is_reproducible():
+    xs = [0.2, 0.5, 0.6, 0.8, 0.9, 1.0, 0.4, 0.7]
+    m, lo, hi = bootstrap_mean_ci(xs)
+    assert lo < m < hi and m == pytest.approx(sum(xs) / len(xs))
+    assert bootstrap_mean_ci(xs) == (m, lo, hi)                           # fixed seed
+    assert bootstrap_mean_ci([0.5] * 10) == (0.5, 0.5, 0.5)
+    assert bootstrap_mean_ci([]) == (0.0, 0.0, 0.0)
+
+
+def test_paired_difference_sees_a_consistent_small_gain_that_unpaired_means_hide():
+    before = [0.2, 0.9, 0.4, 1.0, 0.6, 0.3, 0.8, 0.5]
+    after = [x + 0.05 for x in before]
+    d, lo, hi = paired_diff_ci(before, after)
+    assert d == pytest.approx(0.05) and lo > 0                            # every scenario improved
+    _, blo, bhi = bootstrap_mean_ci(before)
+    assert bhi - blo > 0.2                                                # yet the two runs' intervals overlap
+    with pytest.raises(ValueError):
+        paired_diff_ci([1.0], [1.0, 2.0])
+
+
+def _write_run(tmp_path, name, rows, judge_model="j1"):
+    cols = ["id", "ok", "judged", "quality", "accuracy", "citation_recall", "hallucination_rate", "cost_usd",
+            "latency_ms", "judge_model"]
+    path = tmp_path / f"{name}.csv"
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols)
+        w.writeheader()
+        for i, q, ok in rows:
+            w.writerow({"id": i, "ok": ok, "judged": "True", "quality": q, "accuracy": q, "citation_recall": 1,
+                        "hallucination_rate": 0, "cost_usd": 0.01, "latency_ms": 1000, "judge_model": judge_model})
+    with open(path.with_suffix(".answers.jsonl"), "w") as f:
+        for i, _, ok in rows:
+            f.write(json.dumps({"id": i, "ok": ok == "True", "answer": ANSWER, "judge": HEDGED}) + "\n")
+    return path
+
+
+def test_compare_pairs_scenarios_and_lists_regressions(tmp_path):
+    scen = tmp_path / "s.jsonl"
+    scen.write_text("\n".join(json.dumps({**SCEN, "id": i}) for i in ("S1", "S2", "S3")))
+    a = _write_run(tmp_path, "a", [("S1", 0.5, "True"), ("S2", 0.9, "True"), ("S3", 0.4, "True")])
+    b = _write_run(tmp_path, "b", [("S1", 0.7, "True"), ("S2", 0.6, "True"), ("S3", 0.4, "False")])
+    out = compare(a, b, scen)
+    assert "paired over 2 scenarios" in out and "S3" in out.splitlines()[2]   # failed in one run: left out
+    assert "S2     0.900 -> 0.600" in out and "S1     0.500 -> 0.700" in out
+    assert "hedged (of plan+na)" in out and "WARNING" not in out
+    c = _write_run(tmp_path, "c", [("S1", 0.7, "True"), ("S2", 0.6, "True")], judge_model="j2")
+    assert "graded by different judges (j1 -> j2)" in compare(a, c, scen)

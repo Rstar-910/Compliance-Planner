@@ -12,6 +12,10 @@ Metrics (per scenario; aggregated as means):
   violations        must_not_include statements the answer asserts (judged). Each one subtracts a key
                     point from accuracy: accuracy = max(0, (points covered - violations) / points).
   stale             claims whose only support is a citation the scenario marks as superseded.
+  hedged            plan / not_allowed key points the answer covered only as an open question (the documents
+                    state them, the answer did not commit) - a failure mode seen in tuning runs.
+  section scores    the same per-point score, separately for plan, not_allowed and open_question points
+                    (e.g. are prohibitions caught as prohibitions?).
   quality           0.6*accuracy + 0.2*citation_recall + 0.2*(1 - hallucination)   (the optimizer's bar)
 """
 from __future__ import annotations
@@ -105,16 +109,9 @@ def deterministic_checks(scenario: dict, answer: dict, pages: dict) -> dict:
 
 def combine(scenario: dict, det: dict, judge: dict | None) -> dict:
     n_points = len(scenario["must_include"])
-    pts = {int(p.get("n", 0)): p for p in (judge or {}).get("points", []) if isinstance(p, dict)}
     ids = {i["id"] for i in det["items"]}
-    score = 0.0
-    for n in range(1, n_points + 1):
-        p = pts.get(n, {})
-        ev = p.get("evidence")
-        covered = (str(ev) in ids) if ev else bool(p.get("covered"))  # evidence must name a real item
-        if covered:
-            value = 1.0 if p.get("complete", True) is not False else 0.5       # partly stated
-            score += value if p.get("section_ok", True) else value / 2         # wrong section
+    points = point_scores(scenario, det["items"], judge)
+    score = sum(p["score"] for p in points)
     # A forbidden statement counts only if the judge names a real answer item that asserts it.
     n_forbidden = len(scenario.get("must_not_include") or [])
     violated = {int(f.get("n", 0)) for f in (judge or {}).get("forbidden", [])
@@ -128,10 +125,46 @@ def combine(scenario: dict, det: dict, judge: dict | None) -> dict:
     n_claims = len(claim_ids)
     halluc = len(bad) / n_claims if n_claims else 0.0
     quality = 0.6 * accuracy + 0.2 * det["citation_recall"] + 0.2 * (1 - halluc)
+    sec = section_summary(points) if judge is not None else None
     return {"judged": judge is not None, "accuracy": round(accuracy, 4),
+            "hedged_points": sec["hedged"] if sec else 0, "plan_na_points": sec["plan_na_points"] if sec else 0,
+            "sections": {k: sec[k] for k in SECTIONS} if sec else {},
             "citation_recall": round(det["citation_recall"], 4),
             "hallucination_rate": round(halluc, 4), "claims": n_claims, "bad_claims": len(bad),
             "stale_claims": det["stale_claims"], "violations": len(violated), "quality": round(quality, 4)}
+
+
+SECTIONS = ("plan", "not_allowed", "open_question")
+
+
+def point_scores(scenario: dict, items: list[dict], judge: dict | None) -> list[dict]:
+    """Per key point: its section, the score it earned (1 / 0.5 / 0.25 / 0) and the section of the answer item
+    the judge named as evidence (None when not covered)."""
+    pts = {int(p.get("n", 0)): p for p in (judge or {}).get("points", []) if isinstance(p, dict)}
+    section_of = {i["id"]: i["section"] for i in items}
+    out = []
+    for n, point in enumerate(scenario["must_include"], 1):
+        p = pts.get(n, {})
+        ev = str(p.get("evidence")) if p.get("evidence") else None
+        covered = (ev in section_of) if ev else bool(p.get("covered"))   # evidence must name a real item
+        value = 0.0
+        if covered:
+            value = 1.0 if p.get("complete", True) is not False else 0.5   # partly stated
+            value = value if p.get("section_ok", True) else value / 2      # wrong section
+        out.append({"section": point["section"], "score": value, "evidence_section": section_of.get(ev)})
+    return out
+
+
+def section_summary(points: list[dict]) -> dict:
+    """{"hedged": n, "plan_na_points": n, "<section>": [n_points, score_sum]} for one or more scenarios."""
+    out = {"hedged": 0, "plan_na_points": 0, **{sec: [0, 0.0] for sec in SECTIONS}}
+    for p in points:
+        out[p["section"]][0] += 1
+        out[p["section"]][1] += p["score"]
+        if p["section"] != "open_question":
+            out["plan_na_points"] += 1
+            out["hedged"] += p["evidence_section"] == "open_question"
+    return out
 
 
 def raw_draft_grounding(trace: dict, pages: dict) -> tuple[int, int]:

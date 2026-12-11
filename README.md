@@ -107,7 +107,8 @@ Re-running with a different `models.yaml` adapts with no code change.
 
 ```bash
 docker compose run --rm planner python -m eval.run --eval eval/scenarios.jsonl --budget-usd 3 [--split dev|held_out|all]
-# -> reports/eval.csv (per scenario), reports/eval.summary.json (overall + per split), reports/eval.answers.jsonl
+# -> reports/eval.csv (per scenario), reports/eval.answers.jsonl, and reports/eval.summary.json:
+#    overall, per split and per category, plus the git commit, config file hashes and judge that produced it
 ```
 
 The eval set is [eval/scenarios.jsonl](eval/scenarios.jsonl), generated from [eval/build_scenarios.py](eval/build_scenarios.py). It has **34 scenarios**:
@@ -140,6 +141,8 @@ How each metric is measured, in [eval/scoring.py](eval/scoring.py):
 | hallucination rate | The share of plan and not-allowed claims that are unsupported. A claim is unsupported if it has no citation, if its quote isn't on the cited page (checked against the source text), or if the judge says the quotes don't support it. The rate is reported for the final answer and for the raw draft before verification. |
 | cost per answer | The sum over the answer's model calls of tokens × configured price. Under the cache it's nominal cost, meaning what the calls would have cost. |
 | latency p50/p95 | Wall time per answer. Under the cache, the original latency of cached calls is added back. |
+| hedging rate | The share of plan and not-allowed key points that the answer raised only as an open question: the documents settle them, but the answer did not commit. Reported next to accuracy because a cautious answer can look safe while missing the rule. |
+| section accuracy | The same per-point score, taken separately over plan, not-allowed and open-question key points. It shows, for example, whether prohibitions are caught as prohibitions. |
 | quality | 0.6·accuracy + 0.2·citation recall + 0.2·(1 − hallucination rate). The optimizer's `--min-quality` bar applies to this. Accuracy carries most of the weight because covering the right rules is the point. Citation recall rewards citing the right page, and the hallucination term punishes unsupported claims. |
 
 **Judge spot-check** (`python -m eval.handcheck`). 40 key points from the baseline run were drawn at random and graded by hand (by Claude, reading each answer against the key); 10 of those were also graded by the user.
@@ -149,6 +152,21 @@ How each metric is measured, in [eval/scoring.py](eval/scoring.py):
 - Re-judging the same answers is not perfectly repeatable: the hallucination rate moved from 1.8% to 2.6% because some "supported" verdicts changed, and in S08 the judge missed a limit-order alternative it had credited before.
 
 **Judge.** One fixed judge grades every answer: GPT-OSS-120B on Groq (`judge:` in `config/pipeline.yaml`). An answer drafted by the judge's own model family goes to the alternate judge, so no model grades its own family. If the judge keeps failing, a scenario is reported as unjudged and left out of the means; it never falls back silently to another judge.
+
+### Comparing two runs
+
+34 scenarios is a small sample: one answer more or less right moves the mean by about 0.02. So a change is judged by
+comparing the two runs scenario by scenario, with a 95% bootstrap interval on the difference ([eval/stats.py](eval/stats.py)):
+
+```bash
+python -m eval.compare reports/eval.csv reports/eval_p5e_dev.csv
+#   metric        before   after   after-before [95% CI]
+#   quality        0.737   0.808   +0.071 [+0.014, +0.133] *     (* = the interval excludes 0)
+```
+
+It pairs only the scenarios judged in both runs and prints every metric, the score per section and the hedged count. It
+then repeats quality per split and per category and lists the scenarios that moved by 0.1 or more either way. It warns
+when the two runs were graded by different judges, because a judge change moves scores on its own.
 
 ### Diagnosing quality
 

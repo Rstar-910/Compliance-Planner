@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import sys
+from datetime import UTC
 
 from app.config import ROOT, ConfigError, StepSelection, load_models, load_pipeline, settings
 from app.llm.budget import BudgetLedger
@@ -80,6 +81,32 @@ def serve_main():
 
 # ---------------------------------------------------------------- evaluate
 @_config_errors
+def _run_metadata(s, args) -> dict:
+    """What produced these numbers, so a report can be traced back: code version, config file hashes, flags."""
+    import hashlib
+    import subprocess
+    from datetime import datetime
+
+    def sha(path):
+        try:
+            return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+        except OSError:
+            return None
+
+    try:
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
+                                text=True, timeout=5).stdout.strip() or None
+        dirty = bool(subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
+                                    capture_output=True, text=True, timeout=5).stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        commit, dirty = None, None
+    return {"finished_utc": datetime.now(UTC).isoformat(timespec="seconds"), "git_commit": commit,
+            "uncommitted_changes": dirty, "eval_file": args.eval, "split": args.split, "limit": args.limit,
+            "cache": args.cache, "config_sha256": {p.name: sha(p) for p in (s.models_path, s.pipeline_path,
+                                                                           s.selected_path)},
+            "scenarios_sha256": sha(ROOT / args.eval)}
+
+
 def evaluate_main():
     _setup_logging()
     ap = argparse.ArgumentParser(prog="python -m eval.run", description="Run the planner on the eval set and score it.")
@@ -132,11 +159,18 @@ def evaluate_main():
     row["judge"] = {"primary": panel.primary, "alternate": panel.alternate}
     row["eval_spend_usd"] = round(rt.ledger.spent_usd, 6)
     split_of = {sc["id"]: sc.get("split", "dev") for sc in scenarios}
+    keys = ("n", "ok", "unjudged", "quality", "accuracy", "citation_recall", "hallucination_rate", "hedging_rate",
+            "violations", "cost_per_answer")
     row["by_split"] = {}
     for sp in sorted(set(split_of.values())):
         part = summarize([r for r in summary.results if split_of.get(r.id) == sp]).row()
-        row["by_split"][sp] = {k: part[k] for k in ("n", "ok", "unjudged", "quality", "accuracy", "citation_recall",
-                                                    "hallucination_rate", "violations", "cost_per_answer")}
+        row["by_split"][sp] = {k: part[k] for k in keys}
+    cats = {sc["id"]: sc.get("category", []) for sc in scenarios}
+    row["by_category"] = {}
+    for cat in sorted({c for cs in cats.values() for c in cs}):
+        part = summarize([r for r in summary.results if cat in cats.get(r.id, [])]).row()
+        row["by_category"][cat] = {k: part[k] for k in keys}
+    row["run"] = _run_metadata(s, args)
     (out.with_suffix(".summary.json")).write_text(json.dumps(row, indent=2))
     print(json.dumps(row, indent=2))
     print(f"per-scenario results: {out}")
