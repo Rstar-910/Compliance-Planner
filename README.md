@@ -108,8 +108,13 @@ Re-running with a different `models.yaml` adapts with no code change.
 ```bash
 docker compose run --rm planner python -m eval.run --eval eval/scenarios.jsonl --budget-usd 3 [--split dev|held_out|all]
 # -> reports/eval.csv (per scenario), reports/eval.answers.jsonl, and reports/eval.summary.json:
-#    overall, per split and per category, plus the git commit, config file hashes and judge that produced it
+#    overall, per split and per category, each with 95% intervals (ci95), plus the git commit,
+#    config file hashes and judge that produced it
 ```
+
+With about 30 scenarios the intervals are wide (dev quality 0.808 is [0.73, 0.88]), so the summary reports them next
+to every headline mean. Each interval is a bootstrap over scenarios, computed the same way as its figure: a mean over
+scenarios, or for the hallucination rate a ratio pooled over claims.
 
 The eval set is [eval/scenarios.jsonl](eval/scenarios.jsonl), generated from [eval/build_scenarios.py](eval/build_scenarios.py). It has **34 scenarios**:
 - 13 where something is not allowed;
@@ -150,6 +155,21 @@ How each metric is measured, in [eval/scoring.py](eval/scoring.py):
 - After splitting bundled points and adding the "complete" verdict (8 of the 40 and 3 of the 10 were split points, so they are left out of this comparison): on the user's 7 remaining points the judge's exact agreement rose from 43% to 71% and its mean fell from 0.86 to 0.71 (user: 0.50). The judge is still more lenient than the user. On Claude's 32 remaining points the judge's mean is now 0.64 against Claude's 0.66.
 - The stricter judging lowered the baseline from quality 0.794 / accuracy 0.728 to 0.743 / 0.646 on the same answers.
 - Re-judging the same answers is not perfectly repeatable: the hallucination rate moved from 1.8% to 2.6% because some "supported" verdicts changed, and in S08 the judge missed a limit-order alternative it had credited before.
+
+**Judge calibration** (`python -m eval.calibrate`). The 32 hand-graded points that still match the key (the
+other 8 were bundled points that were later split) are stored with their answers in
+[eval/judge_calibration.jsonl](eval/judge_calibration.jsonl), so any judge can be checked against them. Run it plain to
+use the stored verdicts (no API calls), or with `--judge MODEL` to grade the same answers again with another model.
+For the judge used in the reported runs:
+
+| grader | points | exact | covered vs not | judge mean | human mean | bias (judge − human) [95% CI] |
+|---|---|---|---|---|---|---|
+| Claude | 32 | 88% | 97% | 0.64 | 0.66 | −0.02 [−0.09, +0.08] |
+| author | 7 | 71% | 86% | 0.71 | 0.50 | +0.21 [0.00, +0.50] |
+
+Against Claude's grades the judge shows no bias. Against the author's grades it is more lenient, but that is 7 points
+and the interval reaches 0. Treat the reported accuracy as possibly a little generous, not as inflated by a known
+amount.
 
 **Judge.** One fixed judge grades every answer: GPT-OSS-120B on Groq (`judge:` in `config/pipeline.yaml`). An answer drafted by the judge's own model family goes to the alternate judge, so no model grades its own family. If the judge keeps failing, a scenario is reported as unjudged and left out of the means; it never falls back silently to another judge.
 

@@ -91,3 +91,37 @@ def test_compare_pairs_scenarios_and_lists_regressions(tmp_path):
     assert "hedged (of plan+na)" in out and "WARNING" not in out
     c = _write_run(tmp_path, "c", [("S1", 0.7, "True"), ("S2", 0.6, "True")], judge_model="j2")
     assert "graded by different judges (j1 -> j2)" in compare(a, c, scen)
+
+
+def test_summary_reports_intervals_around_the_headline_numbers():
+    rs = [ScenarioResult(f"s{i}", True, judged=True, quality=q, accuracy=q, citation_recall=1.0, claims=4,
+                         bad_claims=b) for i, (q, b) in enumerate([(0.5, 0), (0.7, 1), (0.9, 0), (1.0, 2), (0.6, 0)])]
+    rs.append(ScenarioResult("failed", False))                            # a failed answer counts 0
+    s = summarize(rs)
+    for metric in ("quality", "accuracy", "citation_recall", "hallucination_rate"):
+        lo, hi = s.ci95[metric]
+        assert lo <= getattr(s, metric) <= hi, metric
+    assert s.quality == pytest.approx(3.7 / 6) and s.ci95["quality"][0] < s.quality < s.ci95["quality"][1]
+    assert s.hallucination_rate == 3 / 20                                 # pooled over claims, like its interval
+
+
+def test_calibration_compares_judge_and_human_per_grader():
+    from eval.calibrate import pairs, report
+    scen = {"T1": SCEN}
+    cal = [{"id": "T1", "answer": ANSWER, "points": [
+        {"n": 1, "point": "p1", "grades": {"claude": 1.0, "user": 0.5}},
+        {"n": 2, "point": "p2", "grades": {"claude": 0.5}},
+        {"n": 3, "point": "p3 (key since reworded)", "grades": {"claude": 1.0}}]}]   # skipped: key changed
+    got = pairs(cal, {"T1": HEDGED}, scen)
+    assert got == {"claude": [(1.0, 1.0), (0.5, 0.5)], "user": [(1.0, 0.5)]}
+    rep = report(got)
+    assert rep["claude"]["exact_agreement"] == 1.0 and rep["claude"]["bias"] == 0.0
+    assert rep["user"]["bias"] == 0.5 and rep["user"]["judge_more_lenient"] == 1
+
+
+def test_shipped_calibration_set_still_matches_the_eval_key():
+    from eval.calibrate import _scenarios, load, pairs
+    cal = load()
+    got = pairs(cal, {r["id"]: r["judge"] for r in cal}, _scenarios())
+    assert len(got["claude"]) == sum(len(r["points"]) for r in cal) >= 30   # no point lost to a key edit
+    assert len(got["user"]) >= 7

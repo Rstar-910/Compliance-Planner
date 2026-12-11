@@ -18,6 +18,7 @@ from app.pipeline.planner import PipelineError, parse_json
 from app.pipeline.prompts import JSON_REPAIR
 from app.runtime import Runtime
 from eval import scoring
+from eval.stats import bootstrap_ci
 
 log = logging.getLogger("eval")
 
@@ -88,6 +89,7 @@ class EvalSummary:
     violation_rate: float = 0.0    # share of graded answers that asserted at least one
     hedging_rate: float = 0.0      # share of plan / not_allowed key points covered only as open questions
     section_accuracy: dict = field(default_factory=dict)   # plan / not_allowed / open_question -> mean score
+    ci95: dict = field(default_factory=dict)   # metric -> [low, high]: 95% bootstrap interval over scenarios
     results: list[ScenarioResult] = field(default_factory=list)
 
     def row(self) -> dict:
@@ -264,8 +266,26 @@ def summarize(results: list[ScenarioResult]) -> EvalSummary:
         hedging_rate=(sum(r.hedged_points for r in ok if r.judged) / plan_na) if (plan_na := sum(
             r.plan_na_points for r in ok if r.judged)) else 0.0,
         section_accuracy=_section_accuracy([r for r in ok if r.judged]),
+        ci95=_intervals(results, graded, ok),
         results=results,
     )
+
+
+def _intervals(results, graded, ok) -> dict:
+    """95% intervals for the headline metrics, each over the same scenarios and in the same form (mean or pooled
+    ratio) as the figure itself. With ~30 scenarios they are wide: report them next to the means."""
+    def ci(items, stat):
+        _, lo, hi = bootstrap_ci(items, stat, n_boot=2000)
+        return [round(lo, 4), round(hi, 4)]
+
+    def halluc(rs):
+        claims = sum(r.claims for r in rs)
+        return sum(r.bad_claims for r in rs) / claims if claims else 0.0
+
+    return {"quality": ci([r.quality if r.ok else 0.0 for r in graded], statistics.fmean),
+            "accuracy": ci([r.accuracy if r.ok else 0.0 for r in graded], statistics.fmean),
+            "citation_recall": ci([r.citation_recall if r.ok else 0.0 for r in results], statistics.fmean),
+            "hallucination_rate": ci(ok, halluc)}
 
 
 def write_results_csv(path: Path, summary: EvalSummary) -> None:

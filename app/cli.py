@@ -160,7 +160,7 @@ def evaluate_main():
     row["eval_spend_usd"] = round(rt.ledger.spent_usd, 6)
     split_of = {sc["id"]: sc.get("split", "dev") for sc in scenarios}
     keys = ("n", "ok", "unjudged", "quality", "accuracy", "citation_recall", "hallucination_rate", "hedging_rate",
-            "violations", "cost_per_answer")
+            "violations", "cost_per_answer", "ci95")
     row["by_split"] = {}
     for sp in sorted(set(split_of.values())):
         part = summarize([r for r in summary.results if split_of.get(r.id) == sp]).row()

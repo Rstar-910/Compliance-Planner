@@ -7,6 +7,7 @@ between easy and hard scenarios from the comparison.
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 from statistics import fmean
 
 
@@ -17,18 +18,24 @@ def _percentiles(values: list[float], level: float) -> tuple[float, float]:
     return values[lo_i], values[hi_i]
 
 
-def bootstrap_mean_ci(xs: list[float], n_boot: int = 10_000, level: float = 0.95,
-                      seed: int = 0) -> tuple[float, float, float]:
-    """(mean, low, high): percentile bootstrap over scenarios. Fixed seed, so a report reproduces exactly."""
-    if not xs:
+def bootstrap_ci(items: list, statistic: Callable[[list], float], n_boot: int = 10_000, level: float = 0.95,
+                 seed: int = 0) -> tuple[float, float, float]:
+    """(statistic, low, high): percentile bootstrap that resamples whole scenarios, so a pooled ratio (bad claims /
+    claims) gets an interval as well as a mean. Fixed seed, so a report reproduces exactly."""
+    if not items:
         return 0.0, 0.0, 0.0
-    if len(xs) == 1:
-        return xs[0], xs[0], xs[0]
+    point = statistic(items)
+    if len(items) == 1:
+        return point, point, point
     rng = random.Random(seed)
-    n = len(xs)
-    means = [fmean(rng.choices(xs, k=n)) for _ in range(n_boot)]
-    lo, hi = _percentiles(means, level)
-    return fmean(xs), lo, hi
+    values = [statistic(rng.choices(items, k=len(items))) for _ in range(n_boot)]
+    lo, hi = _percentiles(values, level)
+    return point, lo, hi
+
+
+def bootstrap_mean_ci(xs: list[float], **kw) -> tuple[float, float, float]:
+    """(mean, low, high) over scenarios."""
+    return bootstrap_ci(xs, fmean, **kw)
 
 
 def paired_diff_ci(a: list[float], b: list[float], **kw) -> tuple[float, float, float]:
