@@ -185,7 +185,7 @@ function cites(list) {
       <a href="/documents/${encodeURIComponent(c.document)}#page=${c.page}" target="_blank">${esc(c.document)} · p.${c.page}</a>
       <q>${esc(c.quote)}</q></div>`).join("");
 }
-function render(d, saved) {
+function render(d, saved, verification) {
   const plan = d.plan.map(p => `<div class="item plan"><div class="t">${esc(p.step)}</div><div class="w">${esc(p.why)}</div>${cites(p.citations)}</div>`).join("")
              || `<div class="empty">No steps.</div>`;
   const no = d.not_allowed.map(p => `<div class="item no"><div class="t">✗ ${esc(p.what)}</div><div class="w"><b>Instead:</b> ${esc(p.alternative)}</div>${cites(p.citations)}</div>`).join("")
@@ -193,7 +193,7 @@ function render(d, saved) {
   const q = d.open_questions.map(p => `<div class="item q"><div class="t">? ${esc(p.question)}</div><div class="w">${esc(p.why_unclear)}</div></div>`).join("")
              || `<div class="empty">The documents settle everything asked.</div>`;
   const u = d.usage || {};
-  const ver = u.verification || {};
+  const ver = verification || u.verification || {};   // live: X-Verification header; saved eval answers: usage
   const models = (u.models || []).map(m => `<span class="pill">${esc(m.step)}: ${esc(m.model)}</span>`).join("");
   $("#result").innerHTML = `
     ${saved ? `<div class="card small muted">Saved answer from an earlier evaluation run. Cost, tokens and latency below are from a cached replay, not a live call - click <b>Plan it</b> for a live run.</div>` : ""}
@@ -226,7 +226,11 @@ $("#go").onclick = async () => {
       const e = d.error || {};
       $("#result").innerHTML = `<div class="err"><b>${r.status} ${esc(e.type)}</b> — ${esc(e.message)}</div>`;
       $("#status").textContent = "";
-    } else { render(d); $("#status").textContent = `Done in ${((performance.now() - t0) / 1000).toFixed(1)}s`; }
+    } else {
+      let ver = {};
+      try { ver = JSON.parse(r.headers.get("X-Verification") || "{}"); } catch (_) {}
+      render(d, false, ver); $("#status").textContent = `Done in ${((performance.now() - t0) / 1000).toFixed(1)}s`;
+    }
   } catch (e) {
     $("#result").innerHTML = `<div class="err">Could not reach the service: ${esc(e)}</div>`; $("#status").textContent = "";
   } finally { $("#go").disabled = false; }

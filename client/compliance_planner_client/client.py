@@ -7,6 +7,7 @@ retrying would double the cost - the caller decides), 500 (likely a bug).
 from __future__ import annotations
 
 import asyncio
+import json
 import random
 import time
 import uuid
@@ -93,6 +94,11 @@ class _Base:
             raise _error_from(resp)
         out = PlanResponse.model_validate(resp.json())
         out.request_id = resp.headers.get("x-request-id")
+        out.as_of_date = resp.headers.get("x-as-of-date")
+        try:
+            out.verification = json.loads(resp.headers["x-verification"])
+        except (KeyError, ValueError):
+            out.verification = None
         return out
 
 

@@ -6,8 +6,12 @@ GET  /v1/models  loaded models (prices, limits, key present?) and the model chai
 GET  /v1/usage   global spend / token totals
 GET  /          minimal demo UI (app/static/index.html); /documents/<file> serves the source PDFs
 
-Errors are always {"error": {"type": "...", "message": "..."}}:
+The success body has exactly the assignment's shape: plan, not_allowed, open_questions and usage
+(cost_usd, input_tokens, output_tokens, latency_ms, models). Everything else travels in headers.
+
+Errors are always {"error": {"type": "...", "message": "..."}}, including unknown paths and methods:
   422 invalid_request     bad or missing input
+  404 not_found / 405 method_not_allowed
   402 budget_exceeded     a call would cross the per-request cap or the total budget (checked before calling)
   429 rate_limited        every usable model is rate-limited and waiting would exceed the timeout
   502 upstream_error      all providers failed, or their output could not be parsed after one repair
@@ -19,6 +23,10 @@ Every /v1/plan response, success or error, carries:
   X-Request-ID      the client's X-Request-ID if it sent a safe one (<= 64 of [A-Za-z0-9._-]), else a new id
   X-Cost-USD        what this request spent (including failed, retried and timed-out calls)
   X-Input-Tokens / X-Output-Tokens
+  X-As-Of-Date      the date whose rules in force were applied (AS_OF_DATE)
+and a successful one also:
+  X-Verification    what verification did, as compact JSON: citations checked, quotes not found, claims the
+                    LLM check rejected, superseded citations redirected, quotes trimmed ...
 """
 from __future__ import annotations
 
@@ -41,6 +49,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import ROOT
 from app.config import settings as get_settings
@@ -111,6 +120,13 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         msg = "; ".join(f"{'.'.join(map(str, e['loc'][1:])) or 'body'}: {e['msg']}" for e in exc.errors())
         return error(422, "invalid_request", msg or "invalid request body",
                      headers=usage_headers(request_id_from(request), RequestBudget(cap_usd=0)))
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http(_: Request, exc: StarletteHTTPException):
+        # Unknown paths, wrong methods, missing files: the same error shape as everything else.
+        types = {404: "not_found", 405: "method_not_allowed"}
+        return error(exc.status_code, types.get(exc.status_code, "http_error"), str(exc.detail),
+                     headers=getattr(exc, "headers", None))
 
     @app.exception_handler(Exception)
     async def _unhandled(_: Request, exc: Exception):
@@ -212,6 +228,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
                 log.exception("unhandled error")
                 resp = error(500, "internal_error", "internal server error")
             resp.headers.update(usage_headers(rid, budget))
+            resp.headers["X-As-Of-Date"] = str(rt.index.as_of)
             log.info("POST /v1/plan -> %d cost=$%.6f tokens=%d/%d calls=%d %.0fms", resp.status_code,
                      budget.spent_usd, budget.input_tokens, budget.output_tokens, len(budget.calls),
                      (time.perf_counter() - t0) * 1000)
@@ -222,8 +239,11 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     async def _run_plan(rt: Runtime, req: PlanRequest, budget: RequestBudget, cap: float) -> JSONResponse:
         try:
             async with app.state.inflight:
-                return JSONResponse(await asyncio.wait_for(rt.planner.plan(req.scenario, budget),
-                                                           rt.settings.request_timeout_s))
+                result = await asyncio.wait_for(rt.planner.plan(req.scenario, budget), rt.settings.request_timeout_s)
+            # The body keeps exactly the assignment's usage fields; the planner's extras go to headers.
+            verification = result["usage"].pop("verification", {})
+            result["usage"].pop("as_of_date", None)
+            return JSONResponse(result, headers={"X-Verification": json.dumps(verification, separators=(",", ":"))})
         except BudgetExceeded as e:
             return error(402, "budget_exceeded",
                          f"{e} (request cap ${cap:.4f}; spent so far ${budget.spent_usd:.5f})")

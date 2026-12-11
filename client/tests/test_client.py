@@ -19,8 +19,10 @@ OK = {
                      "citations": [{"document": "01_x.pdf", "page": 3, "quote": "not permit open APIs"}]}],
     "open_questions": [{"question": "?", "why_unclear": "not covered"}],
     "usage": {"cost_usd": 0.01, "input_tokens": 100, "output_tokens": 50, "latency_ms": 1200.0,
-              "models": [{"step": "draft", "model": "m"}], "verification": {"llm_check": "done"}},
+              "models": [{"step": "draft", "model": "m"}]},
 }
+HEADERS = {"X-Request-ID": "req-1", "X-As-Of-Date": "2026-12-11",
+           "X-Verification": '{"llm_check":"done","bad_quotes":1}'}
 SCEN = "A broker wants to offer API trading to retail clients."
 
 
@@ -50,19 +52,21 @@ def async_client(script, **kw):
 
 
 def test_sync_success_typed():
-    s = Script(httpx.Response(200, json=OK))
+    s = Script(httpx.Response(200, json=OK, headers=HEADERS))
     with sync_client(s) as c:
         r = c.plan(SCEN, max_cost_usd=0.05)
     assert isinstance(r, PlanResponse)
     assert r.plan[0].citations[0].page == 9 and r.usage.models[0].model == "m"
+    assert r.request_id == "req-1" and r.as_of_date == "2026-12-11"           # from response headers
+    assert r.verification == {"llm_check": "done", "bad_quotes": 1}
     assert s.requests[0].url.path == "/v1/plan"
     import json
     assert json.loads(s.requests[0].content) == {"scenario": SCEN, "max_cost_usd": 0.05}
 
 
 def test_extra_fields_are_tolerated():
-    r = PlanResponse.model_validate(OK)
-    assert r.usage.model_extra["verification"]["llm_check"] == "done"
+    r = PlanResponse.model_validate({**OK, "usage": {**OK["usage"], "new_field": {"x": 1}}})
+    assert r.usage.model_extra["new_field"] == {"x": 1}          # a newer server's fields don't break the client
 
 
 def test_validates_request_locally():

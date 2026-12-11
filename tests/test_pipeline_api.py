@@ -114,9 +114,31 @@ async def test_api_ok_and_schema(index, models_yaml, tmp_path):
     r = await call_api(rt, {"scenario": SCENARIO})
     assert r.status_code == 200
     body = r.json()
+    # exactly the assignment's shape (section 4.4): no extra keys anywhere in the body
     assert set(body) == {"plan", "not_allowed", "open_questions", "usage"}
+    assert set(body["usage"]) == {"cost_usd", "input_tokens", "output_tokens", "latency_ms", "models"}
+    assert all(set(m) == {"step", "model"} for m in body["usage"]["models"])
+    assert all(set(i) == {"step", "why", "citations"} for i in body["plan"])
+    assert all(set(i) == {"what", "alternative", "citations"} for i in body["not_allowed"])
+    assert all(set(i) == {"question", "why_unclear"} for i in body["open_questions"])
     c = body["plan"][0]["citations"][0]
     assert set(c) == {"document", "page", "quote"} and c["document"].endswith((".pdf", ".docx"))
+    # the planner's extras travel in headers
+    assert r.headers["x-as-of-date"] == str(index.as_of)
+    assert json.loads(r.headers["x-verification"])["llm_check"] == "done"
+
+
+async def test_unknown_paths_and_methods_use_the_error_format(index, models_yaml, tmp_path):
+    from app.api import create_app
+    app = create_app(runtime(index, models_yaml, tmp_path, FakeLLM()))
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+            r404, r405 = await c.get("/nope"), await c.get("/v1/plan")
+            bad_json = await c.post("/v1/plan", content=b"not json", headers={"content-type": "application/json"})
+    assert r404.status_code == 404 and r404.json()["error"]["type"] == "not_found"
+    assert r405.status_code == 405 and r405.json()["error"]["type"] == "method_not_allowed"
+    assert "POST" in r405.headers["allow"]
+    assert bad_json.status_code == 422 and bad_json.json()["error"]["type"] == "invalid_request"
 
 
 async def test_api_validation_error(index, models_yaml, tmp_path):

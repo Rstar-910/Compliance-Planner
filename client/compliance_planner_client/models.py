@@ -52,7 +52,6 @@ class Usage(_Model):
     output_tokens: int
     latency_ms: float
     models: list[ModelUse] = []
-    as_of_date: str | None = None   # the date whose rules in force were applied (AS_OF_DATE)
 
 
 class PlanResponse(_Model):
@@ -60,4 +59,7 @@ class PlanResponse(_Model):
     not_allowed: list[NotAllowed]
     open_questions: list[OpenQuestion]
     usage: Usage
-    request_id: str | None = None   # from the X-Request-ID response header (quote it when reporting issues)
+    # From response headers (the JSON body keeps exactly the service's documented shape):
+    request_id: str | None = None   # X-Request-ID (quote it when reporting issues)
+    as_of_date: str | None = None   # X-As-Of-Date: the date whose rules in force were applied
+    verification: dict | None = None   # X-Verification: citations checked, quotes not found, claims rejected...
