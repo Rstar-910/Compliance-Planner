@@ -31,6 +31,36 @@ Other endpoints:
 - **How it works:** the pipeline at a glance.
 - **Results:** the latest eval summary, the optimize table and the supersession map.
 
+## Results
+
+Every run below answers all 34 eval scenarios (28 dev, 6 held-out) and is graded by the same judge (GPT-OSS-120B on
+Groq) with the same scoring. Intervals are 95% bootstrap intervals over scenarios. Each run's files are in `reports/`:
+per-scenario CSV, full answers with judge verdicts and traces, and a summary.
+
+| Run | understand / draft / verify | Quality [95% CI] | Accuracy | Citation recall | Hallucination | Cost / answer | Latency p50 / p95 |
+|---|---|---|---|---|---|---|---|
+| Baseline, before tuning (`eval_baseline`) | ultra / ultra / ultra | 0.743 [0.66, 0.82] | 0.646 | 0.824 | 2.6% | $0.0103 | 53 s / 122 s |
+| After tuning (`eval_p5e_dev` + `_heldout`) | ultra / ultra / ultra | 0.822 [0.75, 0.89] | 0.745 | 0.933 | 3.8% | $0.0120 | 77 s / 151 s |
+| **Shipped, latest code** (`eval`) | ultra / ultra / ultra | **0.818 [0.75, 0.88]** | 0.743 | 0.945 | 9.7% | $0.0121 | 43 s / 77 s |
+| Budget profile (`eval_budget`) | ultra / flash-lite / skip | 0.773 [0.71, 0.83] | 0.687 | 0.910 | 6.2% | $0.0020 | 14 s / 28 s |
+
+("ultra" is Nemotron-ultra on NVIDIA's API; "flash-lite" is Gemini Flash-Lite.)
+
+- **Tuning gain:** on the dev split, paired scenario by scenario, quality rose by +0.071 [+0.014, +0.133] over the
+  baseline (`python -m eval.compare reports/eval_baseline.csv reports/eval_p5e_dev.csv`).
+- **Two runs of the shipped system:** the latest run differs from the tuned one only by the clause-number fix in
+  extraction. Paired over all 34 scenarios they differ by −0.004 [−0.061, +0.054], so they are two measurements of
+  the same system: dev 0.808 / 0.806, held-out 0.890 / 0.875. Single scenarios move by up to ±0.37 between runs,
+  because the understand step writes different search queries each time.
+- **Hallucinations:** in every run above, no claim had a quote that is not on its cited page (the deterministic
+  check). All the hallucinations counted are the judge saying a quote does not support its claim. That verdict varies
+  between runs (3.8% and 9.7% for the same system), mostly on not-allowed items written as the reverse of a
+  requirement ("NOT ALLOWED: accepting orders above the OPS limit", quoting "the broker shall reject… orders exceeding
+  the OPS limit").
+- **Latency** depends mostly on the provider's load at the time: the same configuration ran at 77 s and 43 s median.
+- **Weakest section:** plan key points score 0.60 on average, against 0.93 for not-allowed points (latest run). They are
+  92 of the 119 points, so they decide most of the accuracy.
+
 ## Configuring models and keys
 
 All models are defined in [config/models.yaml](config/models.yaml). Adding or swapping a model is a config change only:
@@ -69,7 +99,7 @@ How models are handled:
   ```
 - Before `optimize` has run, every step uses all available models, most expensive first.
 - With docker compose, `config/` is mounted, so changes apply on restart without a rebuild.
-- **Shipped choice:** Nemotron-ultra on every step, quality 0.822 on all 34 scenarios at $0.012 per answer. The cheapest combination `optimize` found (Gemini-flash-lite drafts, no LLM verify: $0.002 per answer, about 5x faster) scored 0.773 when re-checked with the main judge, below the 0.8 bar. It is kept as a **budget profile**: `SELECTED_CONFIG=config/selected.budget.yaml`. Both files record their measurements and which judge produced them.
+- **Shipped choice:** Nemotron-ultra on every step, quality 0.822 and 0.818 in two runs of all 34 scenarios, at $0.012 per answer (see [Results](#results)). The cheapest combination `optimize` found (Gemini-flash-lite drafts, no LLM verify: $0.002 per answer, about 5x faster) scored 0.773 when re-checked with the main judge, below the 0.8 bar. It is kept as a **budget profile**: `SELECTED_CONFIG=config/selected.budget.yaml`. Both files record their measurements and which judge produced them.
 
 ## Choosing models: `optimize`
 
@@ -179,7 +209,7 @@ amount.
 comparing the two runs scenario by scenario, with a 95% bootstrap interval on the difference ([eval/stats.py](eval/stats.py)):
 
 ```bash
-python -m eval.compare reports/eval.csv reports/eval_p5e_dev.csv
+python -m eval.compare reports/eval_baseline.csv reports/eval_p5e_dev.csv
 #   metric        before   after   after-before [95% CI]
 #   quality        0.737   0.808   +0.071 [+0.014, +0.133] *     (* = the interval excludes 0)
 ```
@@ -223,7 +253,7 @@ scenario ─► understand (LLM: actors, issues, 4-6 search queries)
 ```
 
 **What was measured while building this** (dev split, GPT-OSS-120B judge, stricter scoring):
-- Phase 5 changes took dev quality from **0.737 to 0.788** (accuracy 0.636 → 0.708, citation recall 0.834 → 0.918).
+- Phase 5 changes took dev quality from **0.737 to 0.808** (accuracy 0.636 → 0.721, citation recall 0.834 → 0.942); paired gain +0.071 [+0.014, +0.133].
 - Things tried and **not** kept, with the reason:
   - local rerankers (MiniLM, Jina-turbo): no consistent recall gain at any excerpt count, and +4–8 s per request on CPU;
   - the drafter's hidden reasoning ("thinking"): fixed one precedence error but wrote shorter, less complete answers;

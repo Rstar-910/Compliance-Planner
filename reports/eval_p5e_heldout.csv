@@ -1,0 +1,7 @@
+id,ok,error,judged,quality,accuracy,citation_recall,hallucination_rate,claims,bad_claims,stale_claims,violations,raw_claims,raw_ungrounded,cost_usd,judge_cost_usd,latency_ms,models,judge_model
+N01,True,,True,0.6333,0.5,0.6667,0.0,13,0,0,0,15,0,0.0156666,0.0010520999999999998,114011.2,"understand=nv-nemotron-ultra,draft=nv-nemotron-ultra,verify=nv-nemotron-ultra",groq-gpt-oss-120b
+N02,True,,True,0.9333,1.0,0.6667,0.0,4,0,0,0,4,0,0.0074795999999999994,0.0005696999999999999,31013.8,"understand=nv-nemotron-ultra,draft=nv-nemotron-ultra,verify=nv-nemotron-ultra",groq-gpt-oss-120b
+N03,True,,True,0.775,0.625,1.0,0.0,9,0,0,0,9,0,0.0127254,0.00069645,102316.8,"understand=nv-nemotron-ultra,draft=nv-nemotron-ultra,verify=nv-nemotron-ultra",groq-gpt-oss-120b
+N04,True,,True,1.0,1.0,1.0,0.0,3,0,0,0,3,0,0.0080422,0.00044564999999999996,278230.2,"understand=nv-nemotron-ultra,draft=nv-nemotron-ultra,verify=nv-nemotron-super",groq-gpt-oss-120b
+N07,True,,True,1.0,1.0,1.0,0.0,2,0,0,0,2,0,0.007663799999999999,0.00047819999999999997,25719.9,"understand=nv-nemotron-ultra,draft=nv-nemotron-ultra,verify=nv-nemotron-ultra",groq-gpt-oss-120b
+N08,True,,True,1.0,1.0,1.0,0.0,9,0,0,0,9,0,0.010715399999999998,0.00050115,69469.9,"understand=nv-nemotron-ultra,draft=nv-nemotron-ultra,verify=nv-nemotron-ultra",groq-gpt-oss-120b

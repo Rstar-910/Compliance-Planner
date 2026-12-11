@@ -1,0 +1,17 @@
+understand,draft,verify,quality,accuracy,hallucination_rate,cost_per_answer_usd,p50_ms,p95_ms,scenarios_run,search_cost_usd,passed,stage,status,citation_recall,raw_hallucination_rate,predicted_cost_per_answer_usd,note
+nv-nemotron-ultra,nv-nemotron-ultra,nv-nemotron-ultra,0.806443,0.733486,0.088889,0.012413,76845.2,147964.1,28,0.003875,True,full,reference,0.942264,0.037037,0.015723,meets bar
+nv-nemotron-ultra,nv-nemotron-bolt,nv-nemotron-ultra,0.5721,0.363883,0.073171,0.002394,27570.9,61558.7,6,0.003875,False,dev,pruned,0.840283,0.021739,0.004117,
+nv-nemotron-ultra,nv-nemotron-lightning,nv-nemotron-ultra,0.684683,0.580567,0.196078,0.004556,48989.6,76418.2,6,0.003875,False,dev,pruned,0.8625,0.090909,0.004717,
+nv-nemotron-ultra,groq-gpt-oss-20b,nv-nemotron-ultra,0.5066,0.43055,0.236842,0.003226,32959.7,256417.4,6,0.00952,False,dev,pruned,0.583333,0.022727,0.005218,
+nv-nemotron-ultra,gemini-flash-lite,nv-nemotron-ultra,0.764567,0.65625,0.043478,0.004471,29898.2,43879.4,6,0.025432,False,dev,promoted,0.895833,0.028169,0.005718,
+nv-nemotron-ultra,gemini-flash-lite,nv-nemotron-ultra,0.803248,0.730863,0.044248,0.003527,28385.9,47049.4,28,0.094003,True,full,passed,0.866964,0.008621,0.005718,
+nv-nemotron-ultra,gemini-flash-lite,skip,0.761533,0.65625,0.057143,0.002015,10335.2,28896.0,6,0.094744,False,dev,promoted,0.895833,0.028169,0.00282,
+nv-nemotron-ultra,gemini-flash-lite,skip,0.815679,0.746429,0.056277,0.001987,14149.3,28917.9,28,0.102027,True,full,passed,0.902679,0.008621,0.00282,
+nv-nemotron-bolt,gemini-flash-lite,skip,0.702917,0.561117,0.032258,0.001233,8629.4,12821.4,6,0.113703,False,dev,pruned,0.858333,0.0,0.002028,
+nv-nemotron-lightning,gemini-flash-lite,skip,0.711383,0.558333,0.0,0.001322,26463.5,52992.9,6,0.125415,False,dev,pruned,0.88195,0.020408,0.002069,
+groq-gpt-oss-20b,gemini-flash-lite,skip,0.671067,0.547917,0.068966,0.00133,10724.9,22723.2,6,0.137494,False,dev,pruned,0.765283,0.016949,0.002103,
+gemini-flash-lite,gemini-flash-lite,skip,0.6207,0.490967,0.073171,0.001433,47460.7,71365.1,6,0.149645,False,dev,pruned,0.686117,0.0,0.002138,
+groq-gpt-oss-120b,gemini-flash-lite,skip,0.7372,0.6132,0.090909,0.001718,35970.2,77531.7,6,0.163974,False,dev,pruned,0.9375,0.0,0.002206,
+groq-qwen-27b,gemini-flash-lite,skip,0.689583,0.579867,0.096154,0.001576,11718.6,21406.3,6,0.177723,False,dev,pruned,0.875,0.037736,0.00225,
+nv-nemotron-super,gemini-flash-lite,skip,0.702217,0.580567,0.035088,0.001661,13354.9,17412.6,6,0.19219,False,dev,pruned,0.8,0.0,0.002274,
+gemini-flash,gemini-flash-lite,skip,0.6204,0.530567,0.045455,0.002066,43226.4,134480.6,6,0.207914,False,dev,pruned,0.708333,0.0,0.002746,

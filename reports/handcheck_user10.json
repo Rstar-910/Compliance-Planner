@@ -1,0 +1,105 @@
+{
+ "note": "User's grades of 10 judge verdicts (yes=1, partially=0.5, no/none=0), 2026-12-10",
+ "rows": [
+  {
+   "confirm_no": 1,
+   "row": "37",
+   "id": "N02",
+   "n": 2,
+   "point": "A client's own static IP is required only for tech-savvy investors using the API",
+   "judge": 1.0,
+   "claude": 1.0,
+   "user": 1
+  },
+  {
+   "confirm_no": 2,
+   "row": "13",
+   "id": "S06",
+   "n": 2,
+   "point": "Offering the algo to other investors would require becoming an empanelled algo provider",
+   "judge": 1.0,
+   "claude": 1.0,
+   "user": 1
+  },
+  {
+   "confirm_no": 3,
+   "row": "14",
+   "id": "S01",
+   "n": 5,
+   "point": "Above 10 OPS the client's algo must be registered with each exchange through the broker",
+   "judge": 1.0,
+   "claude": 1.0,
+   "user": 0.5
+  },
+  {
+   "confirm_no": 4,
+   "row": "36",
+   "id": "S09",
+   "n": 5,
+   "point": "Application + undertaking in prescribed format; TAT T+30 working days; vendor code allotted",
+   "judge": 1.0,
+   "claude": 0.5,
+   "user": 0.5
+  },
+  {
+   "confirm_no": 5,
+   "row": "28",
+   "id": "U05",
+   "n": 1,
+   "point": "Static IP may be updated at most once per calendar week; client may approach broker in extraordinary cases",
+   "judge": 1.0,
+   "claude": 1.0,
+   "user": 0.5
+  },
+  {
+   "confirm_no": 6,
+   "row": "19",
+   "id": "S07",
+   "n": 3,
+   "point": "Alternative: use limit orders / market price protection with a limit price",
+   "judge": 1.0,
+   "claude": 1.0,
+   "user": 0.5
+  },
+  {
+   "confirm_no": 7,
+   "row": "32",
+   "id": "N07",
+   "n": 2,
+   "point": "Under the current circular the rule is clause 8.1.12: algo orders with order type Market Order are not permitted",
+   "judge": 0.0,
+   "claude": 0.0,
+   "user": 0
+  },
+  {
+   "confirm_no": 8,
+   "row": "30",
+   "id": "U03",
+   "n": 1,
+   "point": "The documents do not address copy-trading / mirroring another investor's trades as such",
+   "judge": 1.0,
+   "claude": 0.0,
+   "user": 0
+  },
+  {
+   "confirm_no": 9,
+   "row": "33",
+   "id": "U03",
+   "n": 2,
+   "point": "Any provider placing algo orders via broker APIs must be an empanelled algo provider acting as broker's agent",
+   "judge": 1.0,
+   "claude": 1.0,
+   "user": 0.5
+  },
+  {
+   "confirm_no": 10,
+   "row": "18",
+   "id": "S02",
+   "n": 1,
+   "point": "A black box algo (logic not known to user) requires the algo provider to be registered as a Research Analyst and keep a detailed research report per algo",
+   "judge": 1.0,
+   "claude": 1.0,
+   "user": 0.5
+  }
+ ]
+}

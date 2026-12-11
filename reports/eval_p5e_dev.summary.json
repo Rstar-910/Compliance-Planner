@@ -1,0 +1,48 @@
+{
+  "n": 28,
+  "ok": 28,
+  "unjudged": 0,
+  "accuracy": 0.721429,
+  "citation_recall": 0.942264,
+  "hallucination_rate": 0.044643,
+  "raw_hallucination_rate": 0.037037,
+  "quality": 0.807957,
+  "cost_per_answer": 0.012372,
+  "p50_latency_ms": 84116.1,
+  "p95_latency_ms": 151188.7,
+  "judge_cost_usd": 0.017784,
+  "judges": {
+    "groq-gpt-oss-120b": 28
+  },
+  "violations": 2,
+  "violation_rate": 0.071429,
+  "models": {
+    "understand": [
+      "nv-nemotron-ultra"
+    ],
+    "draft": [
+      "nv-nemotron-ultra"
+    ],
+    "verify": [
+      "nv-nemotron-ultra"
+    ]
+  },
+  "judge": {
+    "primary": "groq-gpt-oss-120b",
+    "alternate": "nv-minimax-flash"
+  },
+  "eval_spend_usd": 0.092168,
+  "by_split": {
+    "dev": {
+      "n": 28,
+      "ok": 28,
+      "unjudged": 0,
+      "quality": 0.807957,
+      "accuracy": 0.721429,
+      "citation_recall": 0.942264,
+      "hallucination_rate": 0.044643,
+      "violations": 2,
+      "cost_per_answer": 0.012372
+    }
+  }
+}

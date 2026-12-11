@@ -1,0 +1,206 @@
+{
+  "window_s": 1.0,
+  "note": "1 s window stands in for a provider minute",
+  "tests": {
+    "budget_wait_deadline": {
+      "statuses": {
+        "200": 1,
+        "402": 1
+      },
+      "seconds_to_402": 2.01,
+      "server_spent_usd": 0.008094,
+      "sum_of_headers_usd": 0.008094,
+      "server_tokens": [
+        7828,
+        266
+      ],
+      "sum_of_header_tokens": [
+        7828,
+        266
+      ]
+    },
+    "parallel_30": {
+      "requests": 30,
+      "statuses": {
+        "200": 30
+      },
+      "wall_s": 2.45,
+      "limits_per_window": {
+        "a": {
+          "rpm": 40,
+          "tpm": 60000
+        },
+        "b": {
+          "rpm": 40,
+          "tpm": 60000
+        }
+      },
+      "peak_per_window": {
+        "a": {
+          "requests": 40,
+          "tokens": 51888
+        },
+        "b": {
+          "requests": 13,
+          "tokens": 51201
+        }
+      },
+      "calls": {
+        "a": 63,
+        "b": 27
+      },
+      "server_spent_usd": 0.178934,
+      "sum_of_headers_usd": 0.178933,
+      "server_tokens": [
+        228860,
+        6903
+      ],
+      "sum_of_header_tokens": [
+        228860,
+        6903
+      ]
+    },
+    "parallel_50": {
+      "requests": 50,
+      "statuses": {
+        "200": 50
+      },
+      "wall_s": 4.21,
+      "limits_per_window": {
+        "a": {
+          "rpm": 40,
+          "tpm": 60000
+        },
+        "b": {
+          "rpm": 40,
+          "tpm": 60000
+        }
+      },
+      "peak_per_window": {
+        "a": {
+          "requests": 40,
+          "tokens": 53333
+        },
+        "b": {
+          "requests": 22,
+          "tokens": 50067
+        }
+      },
+      "calls": {
+        "a": 102,
+        "b": 48
+      },
+      "server_spent_usd": 0.30322,
+      "sum_of_headers_usd": 0.303218,
+      "server_tokens": [
+        382271,
+        11539
+      ],
+      "sum_of_header_tokens": [
+        382271,
+        11539
+      ]
+    },
+    "provider_failure": {
+      "requests": 30,
+      "statuses": {
+        "200": 30
+      },
+      "steps_served_by": {
+        "a": 30,
+        "b": 60
+      },
+      "calls": {
+        "a": 110,
+        "b": 60
+      },
+      "server_spent_usd": 0.299036,
+      "sum_of_headers_usd": 0.299035,
+      "server_tokens": [
+        316907,
+        6903
+      ],
+      "sum_of_header_tokens": [
+        316907,
+        6903
+      ]
+    },
+    "all_down": {
+      "requests": 10,
+      "statuses": {
+        "502": 10
+      },
+      "message": "all models failed for step 'understand': a: upstream_error (HTTP 500); b: circuit_open",
+      "server_spent_usd": 0.0,
+      "sum_of_headers_usd": 0.0,
+      "server_tokens": [
+        0,
+        0
+      ],
+      "sum_of_header_tokens": [
+        0,
+        0
+      ]
+    },
+    "all_timeout": {
+      "requests": 10,
+      "statuses": {
+        "504": 10
+      },
+      "server_spent_usd": 0.021823,
+      "sum_of_headers_usd": 0.021823,
+      "server_tokens": [
+        9823,
+        0
+      ],
+      "sum_of_header_tokens": [
+        9823,
+        0
+      ]
+    },
+    "budget_exhaustion": {
+      "requests": 30,
+      "total_budget_usd": 0.15,
+      "statuses": {
+        "200": 17,
+        "402": 13
+      },
+      "budget_used_pct": 93.4,
+      "server_spent_usd": 0.14012,
+      "sum_of_headers_usd": 0.14012,
+      "server_tokens": [
+        135735,
+        4385
+      ],
+      "sum_of_header_tokens": [
+        135735,
+        4385
+      ]
+    },
+    "over_capacity": {
+      "requests": 20,
+      "request_timeout_s": 3.0,
+      "limit_per_window": 3,
+      "statuses": {
+        "200": 3,
+        "429": 17
+      },
+      "retry_after_values": [
+        1,
+        2,
+        3
+      ],
+      "peak_requests_per_window": 3,
+      "server_spent_usd": 0.023561,
+      "sum_of_headers_usd": 0.023561,
+      "server_tokens": [
+        22836,
+        725
+      ],
+      "sum_of_header_tokens": [
+        22836,
+        725
+      ]
+    }
+  }
+}

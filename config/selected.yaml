@@ -45,7 +45,8 @@ search:
   judge:
     primary: groq-gpt-oss-120b
   metrics_note: 'metrics: all 34 scenarios (28 dev + 6 held-out), judged by groq-gpt-oss-120b; dev 0.808, held-out
-    0.890'
+    0.890. A repeat run after the clause-number fix in extraction (reports/eval.summary.json) gave 0.818 (dev 0.806,
+    held-out 0.875): paired difference -0.004 [-0.061, +0.054].'
   optimizer_judge: nv-minimax-flash
   search_spend_usd: 0.207914
   reference_cost_per_answer: 0.012413
