@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from pathlib import Path
 
 import httpx
@@ -465,3 +466,20 @@ async def test_a_model_too_small_for_any_draft_gives_a_clear_error(index, tmp_pa
     r = await call_api(rt, {"scenario": SCENARIO})
     assert r.status_code == 502 and r.json()["error"]["type"] == "upstream_error"
     assert "context_window is 2,500" in r.json()["error"]["message"]
+
+
+async def test_verifier_sees_the_answer_date_and_each_quotes_in_force_date(index, models_yaml, tmp_path):
+    seen = []
+
+    class Capture(FakeLLM):
+        async def __call__(self, http, cfg, req):
+            if "You check citations" in req.messages[0]["content"]:
+                seen.append(req.messages[-1]["content"])
+            return await super().__call__(http, cfg, req)
+
+    rt = runtime(index, models_yaml, tmp_path, Capture())
+    await rt.planner.plan(SCENARIO, RequestBudget(cap_usd=1.0))
+    assert seen and seen[0].startswith(f"Answers are as of {index.as_of}.")
+    claims = json.loads(seen[0].split("Claims:\n", 1)[1])
+    sources = [e["source"] for c in claims for e in c["evidence"]]
+    assert sources and all(re.match(r"D\d\d \(.+, in force from \d{4}-\d\d-\d\d\)$", s) for s in sources)

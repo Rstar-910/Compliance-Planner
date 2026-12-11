@@ -287,6 +287,14 @@ class Planner:
             }
         return result
 
+    def _source(self, document: str) -> str:
+        """How the verifier sees a quote's document: number, issuer and type, and the date it is in force from
+        (so a claim about when a rule applies can be judged against that date)."""
+        m = self.index.doc_meta(document)
+        kind = (str(m.get("doc_type") or m.get("issuer") or "document").replace("_", " ")
+                .replace("sebi", "SEBI").replace("nse", "NSE").replace("faq", "FAQ"))
+        return f"D{document.split('_')[0]} ({kind}, in force from {m.get('in_force_from') or m.get('date') or '?'})"
+
     async def _llm_verify(self, plan_items, na_items, chain, budget, models_used, stats):
         """LLM support check. Returns (kept plan, kept not_allowed, [(claim text, reason)] rejected)."""
         vcfg = self.cfg.get("steps", {}).get("verify", {})
@@ -305,11 +313,12 @@ class Planner:
                 # carries its own meaning, and context on every quote doubled the verify step's tokens.
                 evidence = [{"quote": c["quote"],
                              "context": quote_context(c["quote"], self.index.pages.get((c["document"], c["page"]), ""),
-                                                      ctx_chars) if len(c["quote"].split()) <= ctx_max_words else ""}
+                                                      ctx_chars) if len(c["quote"].split()) <= ctx_max_words else "",
+                             "source": self._source(c["document"])}
                             for c in it["citations"]]
                 claims.append({"id": f"{prefix}{n}", "claim": text[:600], "evidence": evidence})
-        out = await self._json_step("verify", chain, prompts.VERIFY_SYSTEM, prompts.verify_user(claims),
-                                    budget, models_used)
+        out = await self._json_step("verify", chain, prompts.VERIFY_SYSTEM,
+                                    prompts.verify_user(claims, self.index.as_of), budget, models_used)
         verdicts = {str(r.get("id")): (bool(r.get("supported", True)), str(r.get("reason", ""))[:200])
                     for r in out.get("results", []) if isinstance(r, dict)}
         rejected: list[tuple[str, str]] = []
