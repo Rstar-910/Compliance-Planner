@@ -82,7 +82,8 @@ def serve_main():
 # ---------------------------------------------------------------- evaluate
 @_config_errors
 def _run_metadata(s, args) -> dict:
-    """What produced these numbers, so a report can be traced back: code version, config file hashes, flags."""
+    """What produced these numbers, so a report can be traced back: code version, config file hashes, flags.
+    Taken when the run starts: the code and configs may change while a long run is going."""
     import hashlib
     import subprocess
     from datetime import datetime
@@ -100,7 +101,7 @@ def _run_metadata(s, args) -> dict:
                                     capture_output=True, text=True, timeout=5).stdout.strip())
     except (OSError, subprocess.SubprocessError):
         commit, dirty = None, None
-    return {"finished_utc": datetime.now(UTC).isoformat(timespec="seconds"), "git_commit": commit,
+    return {"started_utc": datetime.now(UTC).isoformat(timespec="seconds"), "git_commit": commit,
             "uncommitted_changes": dirty, "eval_file": args.eval, "split": args.split, "limit": args.limit,
             "cache": args.cache, "config_sha256": {p.name: sha(p) for p in (s.models_path, s.pipeline_path,
                                                                            s.selected_path)},
@@ -133,6 +134,7 @@ def evaluate_main():
     scenarios = load_scenarios(ROOT / args.eval, args.split)
     if args.limit:
         scenarios = scenarios[: args.limit]
+    run_meta = _run_metadata(s, args)
     cache = ResponseCache(ROOT / "reports/cache/llm_cache.jsonl") if args.cache else None
     rt = build_runtime(s, ledger=BudgetLedger(args.budget_usd), cache=cache)
     panel = _judge_panel(rt.router.models, s.pipeline_path, args.judge, args.judge_alt)
@@ -170,7 +172,7 @@ def evaluate_main():
     for cat in sorted({c for cs in cats.values() for c in cs}):
         part = summarize([r for r in summary.results if cat in cats.get(r.id, [])]).row()
         row["by_category"][cat] = {k: part[k] for k in keys}
-    row["run"] = _run_metadata(s, args)
+    row["run"] = run_meta
     (out.with_suffix(".summary.json")).write_text(json.dumps(row, indent=2))
     print(json.dumps(row, indent=2))
     print(f"per-scenario results: {out}")
