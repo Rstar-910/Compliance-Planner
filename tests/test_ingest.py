@@ -1,7 +1,10 @@
 """Ingestion: OCR gap detection and OCR text handling (no tesseract needed)."""
+import pytest
+
 from app.ingest import ocr
 from app.ingest.chunk import chunk_pages
 from app.ingest.extract import Page
+from tests.paths import HAS_INDEX, INDEX_DIR
 
 VOCAB = ocr.vocabulary(["all retail algorithms including those provided by empanelled algo providers "
                         "should be hosted on brokers cloud servers notes these standards clients "
@@ -216,3 +219,30 @@ def test_heading_quotes_are_extended_with_the_rule_below():
         == "Brokers shall keep audit logs"                                               # a rule fragment too
     assert "re-registration" in extend_heading("Changes Requiring Re-registration",
                                                "Changes Requiring Re-registration\nAny change needs re-registration.")
+
+
+def test_pdf_text_layer_keeps_clause_numbers_on_their_rule(tmp_path):
+    import pymupdf
+
+    from app.ingest.extract import extract_pdf
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "1.")                                  # number set apart from its text, as in
+    page.insert_text((72, 100), "Clients can use API connectivity")   # most of the circulars
+    doc.save(tmp_path / "c.pdf")
+    assert extract_pdf(tmp_path / "c.pdf")[0].text == "1. Clients can use API connectivity"
+
+
+@pytest.mark.skipif(not HAS_INDEX, reason="index not built")
+def test_built_index_keeps_known_hard_passages():
+    """Pages where extraction once went wrong: text missing from the text layer (doc 03, restored by OCR),
+    struck-out text in a redline (doc 16) and a footnote quoting the replaced rule (doc 14)."""
+    import json
+    import re
+    pages = {(r["document"][:2], r["page"]): r["text"] for r in map(json.loads, open(INDEX_DIR / "pages.jsonl"))}
+    assert re.search(r"on brokers.?\s*cloud", pages[("03", 6)])
+    assert re.search(r"developed\s+through third parties", pages[("03", 4)])
+    assert "Automatic expiry of passwords" not in pages[("16", 10)]
+    assert "Prior to the substitution" not in pages[("14", 1)]
+    lone = re.compile(r"^\(?([0-9]{1,2}(\.[0-9]+)*|[a-zA-Z]|[ivxlc]{1,6})[.)]$")
+    assert sum(bool(lone.match(ln.strip())) for t in pages.values() for ln in t.split("\n")) < 20

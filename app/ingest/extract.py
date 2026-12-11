@@ -48,7 +48,8 @@ def extract_pdf(path: Path) -> list[Page]:
         pages = []
         for i, p in enumerate(d):
             cleaned = clean_page(p, state)
-            pages.append(Page(path.name, i + 1, _clean(cleaned or p.get_text()), cleaned=cleaned is not None))
+            text = ocr.join_markers(_clean(cleaned or p.get_text()))   # "1." alone on a line -> "1. Clients..."
+            pages.append(Page(path.name, i + 1, text, cleaned=cleaned is not None))
     if state.struck_chars:
         log.info("%s: dropped %d struck-out (deleted) characters on %d pages",
                  path.name, state.struck_chars, len(state.pages_changed))

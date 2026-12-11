@@ -110,8 +110,10 @@ _LONE_MARKER = re.compile(r"^\(?([0-9]{1,2}(\.[0-9]+)*|[a-zA-Z]|[ivxlc]{1,6})[.)
 
 
 def join_markers(text: str) -> str:
-    """Tesseract puts a hanging clause number on its own line ("1." / blank / "Clients can...").
-    Join it to the next text line so the chunker sees "1. Clients can..." as a clause start."""
+    """A hanging clause number sits on its own line ("1." / blank / "Clients can..."): Tesseract does this, and so
+    does PyMuPDF's text layer for most circulars here (992 such lines in the index before this ran on every page).
+    Join it to the next text line so the chunker sees "1. Clients can..." as a clause start and a quote keeps its
+    clause number."""
     lines, out, pending = text.split("\n"), [], None
     for line in lines:
         st = line.strip()
