@@ -80,9 +80,12 @@ def test_understand_report_measures_recall_spread_and_repeatability(index):
         {"point": "p", "section": "plan", "citations": [{"document": "03_NSE_2025-05-05_Implementation-Standards.pdf",
                                                          "page": 2}]}]}]
     good, bad = {"queries": ["static IP mapped to API keys client"]}, {"queries": ["weather in Mumbai"]}
-    rep = steps.understand_report(Retriever(index, max_chunks=5), scen, {"T": [good, bad]})
-    assert rep["runs_per_scenario"] == 2 and rep["scenarios_with_identical_queries"] == 0
+    rep = steps.understand_report(Retriever(index, max_chunks=5), scen, {"T": [good, bad, None]})
+    assert rep["runs_per_scenario"] == 3 and rep["scenarios_with_identical_queries"] == 0
     assert rep["mean_spread_between_samples"] > 0                                  # the two samples disagree
+    assert rep["failed_calls"] == 1 and rep["scenarios"] == 1                      # a failed call is not a sample
+    one = steps.understand_report(Retriever(index, max_chunks=5), scen, {"T": [good, None]})
+    assert one["scenarios"] == 0                                                   # one sample has no spread
 
 
 def test_every_evidence_label_matches_its_gold_page():
@@ -125,3 +128,24 @@ async def test_verify_step_is_scored_against_the_labels(index, models_yaml, tmp_
     assert rep["failed_calls"] == 0 and rep["claims_with_changing_verdict"] == 0
     assert [w["id"] for w in rep["wrong"]] == ["C"]
     assert rep["in_the_original_runs"]["false_acceptance_rate"] == 1.0
+
+
+async def test_verify_step_retries_batches_whose_call_failed():
+    from app.pipeline.planner import PipelineError
+
+    class Flaky:                                    # the first verify call fails, as under a provider's 429s
+        calls = 0
+
+        async def _llm_verify(self, plan, na, chain, budget, models_used, stats):
+            Flaky.calls += 1
+            if Flaky.calls == 1:
+                raise PipelineError("429")
+            return plan, na, []
+    cit = [{"document": "d", "page": 1, "quote": "q"}]
+    claims = [{"id": i, "scenario": s, "kind": "plan", "item": {"step": i, "citations": cit}, "label": "supported",
+               "source_run": "r", "verifier_in_run": "accepted"} for i, s in (("A", "S1"), ("B", "S2"))]
+    got = await steps.verify_samples(Flaky(), claims, ["m"], runs=1, budget_usd=1.0, pause_s=0)
+    assert got == {"A": [True], "B": [True]} and Flaky.calls == 3                 # 2 batches + 1 retry
+    Flaky.calls = -100                                                             # never fails again
+    none = await steps.verify_samples(Flaky(), claims, ["m"], runs=2, budget_usd=1.0, retry_rounds=0, pause_s=0)
+    assert none == {"A": [True, True], "B": [True, True]}

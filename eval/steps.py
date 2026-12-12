@@ -134,14 +134,17 @@ def _retriever(overrides: list[str]):
 
 
 # ---------------------------------------------------------------- understand step
-async def understand_samples(rt, scenarios: list[dict], runs: int, budget_usd: float) -> dict[str, list[dict]]:
-    """`runs` understand outputs per scenario, from the understand step's primary model only (no fallback)."""
+async def understand_samples(rt, scenarios: list[dict], runs: int, budget_usd: float,
+                             concurrency: int = 1) -> dict[str, list[dict | None]]:
+    """`runs` understand outputs per scenario, from the understand step's primary model only (no fallback);
+    None where the call failed (left out of the report, and counted)."""
     from app.llm.budget import RequestBudget
+    from app.llm.types import AllModelsFailed, BudgetExceeded
     from app.pipeline import prompts
     from app.pipeline.planner import PipelineError
     chain = rt.planner.selection["understand"].chain[:1]
-    out: dict[str, list[dict]] = {}
-    sem = asyncio.Semaphore(2)
+    out: dict[str, list[dict | None]] = {}
+    sem = asyncio.Semaphore(concurrency)
 
     async def one(s):
         async with sem:
@@ -149,22 +152,28 @@ async def understand_samples(rt, scenarios: list[dict], runs: int, budget_usd: f
                 return await rt.planner._json_step("understand", chain, prompts.UNDERSTAND_SYSTEM,
                                                    prompts.understand_user(s["scenario"]),
                                                    RequestBudget(cap_usd=budget_usd), [])
-            except PipelineError:
-                return {}
+            except (AllModelsFailed, PipelineError, BudgetExceeded):
+                return None
     for s in scenarios:
         out[s["id"]] = list(await asyncio.gather(*[one(s) for _ in range(runs)]))
     return out
 
 
-def understand_report(retriever, scenarios: list[dict], samples: dict[str, list[dict]]) -> dict:
-    recalls, spreads, identical = [], [], 0
+def understand_report(retriever, scenarios: list[dict], samples: dict[str, list[dict | None]]) -> dict:
+    """Over scenarios with at least two samples: mean gold-page recall of the queries, the spread between a
+    scenario's samples, and how many scenarios got the same queries every time."""
+    recalls, spreads, identical, used = [], [], 0, 0
     for s in scenarios:
-        rs = [retrieve_metrics(retriever, [s], {s["id"]: a}, {})["gold_page_recall"] for a in samples[s["id"]]]
+        ok = [a for a in samples[s["id"]] if a is not None]
+        if len(ok) < 2:
+            continue
+        used += 1
+        rs = [retrieve_metrics(retriever, [s], {s["id"]: a}, {})["gold_page_recall"] for a in ok]
         recalls.append(fmean(rs))
         spreads.append(max(rs) - min(rs))
-        qs = [json.dumps(a.get("queries")) for a in samples[s["id"]]]
-        identical += len(set(qs)) == 1
-    return {"scenarios": len(scenarios), "runs_per_scenario": len(next(iter(samples.values()), [])),
+        identical += len({json.dumps(a.get("queries")) for a in ok}) == 1
+    return {"scenarios": used, "runs_per_scenario": len(next(iter(samples.values()), [])),
+            "failed_calls": sum(a is None for v in samples.values() for a in v),
             "mean_gold_page_recall": round(fmean(recalls), 4) if recalls else 0,
             "mean_spread_between_samples": round(fmean(spreads), 4) if spreads else 0,
             "scenarios_with_identical_queries": identical}
@@ -184,13 +193,18 @@ def claim_batches(claims: list[dict]) -> list[list[dict]]:
     return list(groups.values())
 
 
-async def verify_samples(planner, claims: list[dict], chain: list[str], runs: int,
-                         budget_usd: float) -> dict[str, list[bool | None]]:
-    """{claim id: [accepted? per run]}, from the planner's own verify step; None where the call failed."""
+async def verify_samples(planner, claims: list[dict], chain: list[str], runs: int, budget_usd: float,
+                         concurrency: int = 1, retry_rounds: int = 2,
+                         pause_s: float = 60.0) -> dict[str, list[bool | None]]:
+    """{claim id: [accepted? per run]}, from the planner's own verify step; None where the call failed.
+
+    Verify calls are short, so even two at a time can exceed a provider's real request rate. Batches whose call
+    failed are tried again after a pause, up to `retry_rounds` times, so a throttled provider thins the sample
+    less."""
     from app.llm.budget import RequestBudget
     from app.llm.types import AllModelsFailed, BudgetExceeded
     from app.pipeline.planner import PipelineError
-    sem = asyncio.Semaphore(2)
+    sem = asyncio.Semaphore(concurrency)
 
     async def one(batch):
         plan = [c["item"] for c in batch if c["kind"] == "plan"]
@@ -205,10 +219,20 @@ async def verify_samples(planner, claims: list[dict], chain: list[str], runs: in
         return {c["id"]: id(c["item"]) in kept for c in batch}
 
     out: dict[str, list[bool | None]] = {c["id"]: [] for c in claims}
+    batches = claim_batches(claims)
     for _ in range(runs):
-        for res in await asyncio.gather(*[one(b) for b in claim_batches(claims)]):
-            for k, v in res.items():
-                out[k].append(v)
+        got: dict[str, bool | None] = {}
+        todo = batches
+        for round_ in range(retry_rounds + 1):
+            if round_:
+                await asyncio.sleep(pause_s)
+            for res in await asyncio.gather(*[one(b) for b in todo]):
+                got.update(res)
+            todo = [b for b in todo if got[b[0]["id"]] is None]
+            if not todo:
+                break
+        for k, v in got.items():
+            out[k].append(v)
     return out
 
 
@@ -258,11 +282,14 @@ def main(argv: list[str] | None = None) -> None:
     un.add_argument("--split", default="dev", choices=["dev", "held_out", "all"])
     un.add_argument("--ids", default="")
     un.add_argument("--budget-usd", type=float, default=0.5)
+    un.add_argument("--concurrency", type=int, default=1)
     ve = sub.add_parser("verify", help="the verify step on hand-labelled claims")
     ve.add_argument("--claims", type=Path, default=CLAIMS)
     ve.add_argument("--runs", type=int, default=3)
     ve.add_argument("--model", default="", help="verify model (default: the selected one, without fallbacks)")
     ve.add_argument("--budget-usd", type=float, default=0.5)
+    ve.add_argument("--concurrency", type=int, default=1)
+    ve.add_argument("--out", type=Path, help="also save every verdict per claim (JSON)")
     ve.add_argument("--json", action="store_true", help="also print the claims it got wrong")
     a = ap.parse_args(argv)
     s = settings()
@@ -285,12 +312,17 @@ def main(argv: list[str] | None = None) -> None:
 
         async def go_verify():
             try:
-                return await verify_samples(rt.planner, claims, chain, a.runs, a.budget_usd)
+                return await verify_samples(rt.planner, claims, chain, a.runs, a.budget_usd, a.concurrency)
             finally:
                 await rt.router.aclose()
-        rep = verify_report(claims, asyncio.run(go_verify()))
+        samples = asyncio.run(go_verify())
+        rep = verify_report(claims, samples)
         wrong = rep.pop("wrong")
         print(json.dumps({"model": chain[0], **rep}, indent=2))
+        if a.out:
+            a.out.write_text(json.dumps({"model": chain[0], "claims": a.claims.name, "summary": rep,
+                                         "verdicts": {c["id"]: {"label": c["label"], "accepted": samples[c["id"]]}
+                                                      for c in claims}}, indent=1) + "\n")
         if a.json:
             print(json.dumps(wrong, indent=1, ensure_ascii=False))
         return
@@ -318,7 +350,7 @@ def main(argv: list[str] | None = None) -> None:
 
         async def go():
             try:
-                return await understand_samples(rt, scenarios, a.runs, a.budget_usd)
+                return await understand_samples(rt, scenarios, a.runs, a.budget_usd, a.concurrency)
             finally:
                 await rt.router.aclose()
         print(json.dumps(understand_report(retriever, scenarios, asyncio.run(go())), indent=2))
