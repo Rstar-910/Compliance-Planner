@@ -8,8 +8,8 @@ Citations to blank pages (fewer than MIN_PAGE_WORDS words of content) are never 
 
 Superseded documents are never cited as current: a citation to one is moved to the same wording in
 the document that replaced it (doc 10 -> doc 11 kept most clauses, renumbered), or dropped. An item
-left with no citation that way goes to stats["superseded_only"], so the planner can turn it into an
-open question instead of silently losing it.
+left with no citation that way is returned separately, so the planner can turn it into an open
+question instead of silently losing it.
 """
 from __future__ import annotations
 
@@ -160,13 +160,17 @@ def parse_label(label: str) -> list[str]:
     return re.findall(r"C\d+", label or "")
 
 
-def check_citations(items: list[dict], labels: dict, page_text, stats: dict, doc_pages=None) -> list[dict]:
+def check_citations(items: list[dict], labels: dict, page_text, stats: dict,
+                    doc_pages=None) -> tuple[list[dict], list[tuple[dict, list]]]:
     """Validate the citations of plan / not_allowed items in place.
 
     labels: "C3" -> Retrieved; page_text(doc, page) -> full page text;
     doc_pages(doc) -> [(page, text), ...] of a whole document (to find a quote in a replacing document).
-    Returns the items that still have at least one valid citation; each citation becomes
-    {"document", "page", "quote"} with the quote snapped to the source text.
+    Returns (kept, superseded_only):
+      kept: the items that still have at least one valid citation; each citation becomes
+            {"document", "page", "quote"} with the quote snapped to the source text;
+      superseded_only: [(item, [(superseded document, replaced_by), ...])] for items whose only valid
+            quotes are in superseded documents.
     """
     def blank(r) -> bool:   # never cite a blank page (e.g. from an index built before the page rule)
         return content_words(page_text(r.chunk.document, r.chunk.page), r.chunk.page) < MIN_PAGE_WORDS
@@ -183,7 +187,7 @@ def check_citations(items: list[dict], labels: dict, page_text, stats: dict, doc
                 return r.replaced_by, page, span
         return None
 
-    kept = []
+    kept, superseded_only = [], []
     for item in items:
         valid = []
         superseded_from = set()
@@ -232,8 +236,8 @@ def check_citations(items: list[dict], labels: dict, page_text, stats: dict, doc
             item["citations"] = valid
             kept.append(item)
         elif superseded_from:
-            stats.setdefault("superseded_only", []).append((item, sorted(superseded_from)))
+            superseded_only.append((item, sorted(superseded_from)))
         else:
             stats["dropped_items"] += 1
             stats.setdefault("dropped", []).append(item.get("step") or item.get("what"))
-    return kept
+    return kept, superseded_only

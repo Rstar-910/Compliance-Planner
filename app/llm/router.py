@@ -20,6 +20,7 @@ If every model fails, raise AllModelsFailed whose `.kind` drives the HTTP status
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -243,12 +244,8 @@ class LLMRouter:
                 t0 = time.perf_counter()
                 sent = True
                 try:
-                    sem = self.sems.get(cfg.id)
-                    if sem:
-                        async with sem:
-                            text, in_tok, out_tok = await asyncio.wait_for(
-                                self._call(self.http, cfg, send), cfg.timeout_s * 1.2 + 0.5)
-                    else:
+                    # models with limits.max_concurrency have a semaphore; the rest need none
+                    async with self.sems.get(cfg.id) or contextlib.nullcontext():
                         text, in_tok, out_tok = await asyncio.wait_for(
                             self._call(self.http, cfg, send), cfg.timeout_s * 1.2 + 0.5)
                 except TimeoutError:

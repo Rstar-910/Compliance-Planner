@@ -263,12 +263,11 @@ async def test_pipeline_turns_superseded_only_items_into_open_questions(index, m
     real = planner_mod.check_citations
 
     def fake_check(items, labels, page_text, stats, doc_pages=None):
-        kept = real(items, labels, page_text, stats, doc_pages)
+        kept, superseded_only = real(items, labels, page_text, stats, doc_pages)
         if kept and "step" in kept[0]:          # pretend the first plan item cited only doc 10
-            stats.setdefault("superseded_only", []).append(
-                (kept.pop(0), [("10_NSE_2025-04-29_Trading-Software-Circular.pdf",
-                                "11_NSE_2026-04-30_Trading-Software-Circular.pdf")]))
-        return kept
+            superseded_only.append((kept.pop(0), [("10_NSE_2025-04-29_Trading-Software-Circular.pdf",
+                                                   "11_NSE_2026-04-30_Trading-Software-Circular.pdf")]))
+        return kept, superseded_only
 
     monkeypatch.setattr(planner_mod, "check_citations", fake_check)
     rt = runtime(index, models_yaml, tmp_path, FakeLLM())

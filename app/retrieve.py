@@ -20,6 +20,7 @@ from app.ingest.chunk import Chunk
 from app.ingest.index import Index
 
 RRF_K = 60
+MAX_SEARCH_QUERIES = 8     # queries searched per request: the scenario first, then the understand step's
 
 
 @dataclass
@@ -70,7 +71,7 @@ class Retriever:
                 "not_in_force": 0.0}.get(status, 1.0)    # not issued / not effective on AS_OF_DATE
 
     def search(self, queries: list[str], max_chunks: int | None = None) -> list[Retrieved]:
-        queries = [q for q in queries if q and q.strip()][:8] or ["algorithmic trading"]
+        queries = [q for q in queries if q and q.strip()][:MAX_SEARCH_QUERIES] or ["algorithmic trading"]
         max_chunks = max_chunks or self.max_chunks
         fused, per_query = self._rrf(queries)
         weights = np.array([self._weight(c.document) for c in self.index.chunks])
@@ -101,8 +102,14 @@ class Retriever:
                 break
             take(i)
 
-        # Rules often continue in the next clause (e.g. "2. threshold is 10 OPS" / "3. below it..."):
-        # add same-page neighbours of the best hits.
+        # 3. same-page neighbours of the best hits, 4. the in-force version of any superseded hit
+        extra = self._neighbours(picked)
+        extra += [j for j in self._in_force_versions(picked) if j not in extra]
+        return [self._retrieved(i, float(fused[i])) for i in picked + extra]
+
+    def _neighbours(self, picked: list[int]) -> list[int]:
+        """Rules often continue in the next clause (e.g. "2. threshold is 10 OPS" / "3. below it..."): the chunk
+        next to each of the best hits on the same page, for up to `neighbors` hits."""
         extra: list[int] = []
         for i in picked[: self.neighbors]:
             if len(extra) >= self.neighbors:
@@ -113,22 +120,22 @@ class Retriever:
                     if a.document == b.document and a.page == b.page:
                         extra.append(j)
                         break
+        return extra
 
-        # Pull in the in-force counterpart of any superseded chunk.
+    def _in_force_versions(self, picked: list[int]) -> list[int]:
+        """For each hit in a superseded document, the most similar chunk of the document that replaced it."""
+        out: list[int] = []
         for i in picked:
-            c = self.index.chunks[i]
-            replaced_by = self.index.doc_meta(c.document).get("replaced_by")
+            replaced_by = self.index.doc_meta(self.index.chunks[i].document).get("replaced_by")
             if not replaced_by:
                 continue
             cand = [j for j, x in enumerate(self.index.chunks) if x.document == replaced_by]
             if not cand:
                 continue
-            sims = self.index.emb[cand] @ self.index.emb[i]
-            j = cand[int(np.argmax(sims))]
-            if j not in picked and j not in extra:
-                extra.append(j)
-
-        return [self._retrieved(i, float(fused[i])) for i in picked + extra]
+            j = cand[int(np.argmax(self.index.emb[cand] @ self.index.emb[i]))]
+            if j not in picked and j not in out:
+                out.append(j)
+        return out
 
     def _retrieved(self, i: int, score: float) -> Retrieved:
         c = self.index.chunks[i]

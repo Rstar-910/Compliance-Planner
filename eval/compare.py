@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 
 from eval.scoring import SECTIONS, answer_items, point_scores, section_summary
-from eval.stats import bootstrap_mean_ci, paired_diff_ci
+from eval.stats import paired_diff_ci
 
 METRICS = ("quality", "accuracy", "citation_recall", "hallucination_rate", "cost_usd", "latency_ms")
 
@@ -70,8 +70,6 @@ def _fmt(x: float, metric: str) -> str:
 def _diff_line(label: str, a: list[float], b: list[float], metric: str) -> str:
     d, lo, hi = paired_diff_ci(a, b)
     star = "*" if lo > 0 or hi < 0 else " "
-    _, alo, ahi = bootstrap_mean_ci(a)
-    _, blo, bhi = bootstrap_mean_ci(b)
     if metric == "latency_ms":
         diff = f"{d / 1000:+.1f}s [{lo / 1000:+.1f}, {hi / 1000:+.1f}]"
     elif metric == "cost_usd":

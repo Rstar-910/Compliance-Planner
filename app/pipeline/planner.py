@@ -8,6 +8,7 @@ optimizer writes. The special model id "skip" turns off an optional step (verify
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import re
@@ -31,6 +32,10 @@ STEPS = ["understand", "draft", "verify"]
 _ECHO_CHARS_SMALL = 3000
 _RETRY_HEADROOM = 1200
 _MIN_EXCERPTS = 3
+# Retrieval searches with the scenario plus up to this many of the understand step's queries and issues
+# (the retriever then keeps at most MAX_SEARCH_QUERIES of them in all).
+MAX_QUERIES = 6
+MAX_ISSUE_QUERIES = 3
 
 
 class PipelineError(Exception):
@@ -97,6 +102,43 @@ def _split_not_covered(items: list[dict], key: str) -> tuple[list[dict], list[st
     for it in items:
         (moved.append(str(it.get(key, ""))) if _NOT_COVERED.search(str(it.get(key, ""))) else keep.append(it))
     return keep, moved
+
+
+def _sort_draft(draft: dict) -> tuple[list[dict], list[dict], list[dict]]:
+    """The draft's (plan, not_allowed, open_questions), each a list of dicts.
+
+    "The documents do not cover X" is not a rule, so it is never a plan step or a prohibition: it is an
+    open question by definition (a model put it in the plan, citing unrelated quotes)."""
+    def items(key):
+        return [i for i in (draft.get(key) or []) if isinstance(i, dict)]
+    plan, moved = _split_not_covered(items("plan"), "step")
+    not_allowed, moved_na = _split_not_covered(items("not_allowed"), "what")
+    questions = items("open_questions") + [{"question": q, "why_unclear": "The provided documents do not address this."}
+                                           for q in moved + moved_na]
+    return plan, not_allowed, questions
+
+
+def _superseded_question(item: dict, sources: list[tuple[str, str | None]]) -> dict:
+    """An item supported only by a superseded document may still matter, but it cannot be cited as current:
+    it becomes an open question that says so."""
+    old = ", ".join(f"{d.split('_')[0]} (replaced by {(rb or '?').split('_')[0]})" for d, rb in sources)
+    return {"question": f"Does this still apply: {item.get('step') or item.get('what')}?",
+            "why_unclear": f"Only found in superseded document {old}; "
+                           "the document in force does not repeat it in the retrieved excerpts."}
+
+
+def _no_plan_question(draft: dict) -> dict:
+    """Never an empty answer without explanation: say why there is no plan."""
+    drafted = len(draft.get("plan") or []) + len(draft.get("not_allowed") or [])
+    if drafted:
+        why = (f"The model drafted {drafted} item(s), but none survived verification: their quotes were not "
+               "found on the cited pages, were not supported (see the 'Not confirmed' questions), or came "
+               "only from superseded documents.")
+    else:
+        why = "The model did not draft any plan step or prohibition from the retrieved excerpts."
+    return {"question": "The documents found did not support a confident plan for this scenario. "
+                        "Can it be rephrased with more detail (who is involved, what they want to do)?",
+            "why_unclear": why}
 
 
 class Planner:
@@ -209,7 +251,9 @@ class Planner:
 
     async def plan(self, scenario: str, budget: RequestBudget, selection: dict[str, StepSelection] | None = None,
                    trace: bool = False, frozen: dict | None = None) -> dict:
-        """frozen = {"analysis": ..., "chunk_ids": [...]} replays a saved understand output and its excerpts
+        """Answer one scenario: understand -> retrieve -> draft -> check quotes -> LLM support check.
+
+        frozen = {"analysis": ..., "chunk_ids": [...]} replays a saved understand output and its excerpts
         (eval.run --replay): only draft and verify run, so a change to them is measured on identical inputs."""
         t0 = time.perf_counter()
         sel = selection or self.selection
@@ -217,96 +261,99 @@ class Planner:
         stats = {"citations": 0, "bad_quotes": 0, "relabelled": 0, "dropped_items": 0, "llm_unsupported": 0,
                  "superseded_redirected": 0, "superseded_dropped": 0, "quotes_trimmed": 0}
 
+        # 1-2. understand the scenario and retrieve excerpts (or replay saved ones)
         if frozen is not None:
             analysis, retrieved = frozen["analysis"] or {}, self.retriever.from_ids(frozen["chunk_ids"])
         else:
-            # 1. understand
-            try:
-                analysis = await self._json_step("understand", sel["understand"].chain, prompts.UNDERSTAND_SYSTEM,
-                                                 prompts.understand_user(scenario), budget, models_used)
-            except PipelineError:
-                analysis = {}
-            queries = [str(q) for q in (analysis.get("queries") or []) if q][:6]
-            queries += [str(i) for i in (analysis.get("issues") or [])][:3]
-
-            # 2. retrieve (CPU-bound embedding -> worker thread, keeps the event loop responsive)
-            retrieved = await asyncio.to_thread(self.retriever.search, [scenario] + queries)
+            analysis = await self._understand(scenario, sel["understand"].chain, budget, models_used)
+            retrieved = await self._retrieve(scenario, analysis)
         retrieved, excerpts, labels = self._fit_excerpts(scenario, analysis, retrieved, sel["draft"].chain, stats)
 
         # 3. draft
-        draft = await self._json_step("draft", sel["draft"].chain, prompts.DRAFT_SYSTEM,
-                                      prompts.draft_user(scenario, analysis, excerpts), budget, models_used)
-        draft = await self._expand_if_thin(draft, analysis, sel["draft"].chain, prompts.DRAFT_SYSTEM,
-                                           prompts.draft_user(scenario, analysis, excerpts), budget, models_used)
-        raw_draft = json.loads(json.dumps(draft))  # deep copy for evaluation of the unverified answer
+        draft = await self._draft(scenario, analysis, excerpts, sel["draft"].chain, budget, models_used)
+        raw_draft = copy.deepcopy(draft)   # kept to evaluate the unverified answer
+        plan_items, not_allowed, questions = _sort_draft(draft)
 
-        plan_items = [i for i in (draft.get("plan") or []) if isinstance(i, dict)]
-        na_items = [i for i in (draft.get("not_allowed") or []) if isinstance(i, dict)]
-        open_q = [i for i in (draft.get("open_questions") or []) if isinstance(i, dict)]
-        # "The documents do not cover X" is not a rule, so it is never a plan step or a prohibition: it is
-        # an open question by definition (a model put it in the plan, citing unrelated quotes).
-        plan_items, moved = _split_not_covered(plan_items, "step")
-        na_items, moved_na = _split_not_covered(na_items, "what")
-        open_q += [{"question": q, "why_unclear": "The provided documents do not address this."}
-                   for q in moved + moved_na]
+        # 4a. deterministic check: every quote must be on the page it cites
+        plan_items, not_allowed, superseded_only = self._check_quotes(plan_items, not_allowed, labels, stats)
+        questions += [_superseded_question(item, sources) for item, sources in superseded_only]
 
-        # 4a. deterministic citation check
+        # 4b. optional LLM check: does each quote support its claim?
+        plan_items, not_allowed, rejected, verify_status = await self._verify_support(
+            plan_items, not_allowed, sel["verify"], budget, models_used, stats)
+        questions += rejected
+
+        # 4c. quotes in the response: at most MAX_QUOTE_WORDS verbatim words (4b judged the full quotes)
+        trim_citations(plan_items, stats)
+        trim_citations(not_allowed, stats)
+        if not plan_items and not not_allowed:
+            questions.insert(0, _no_plan_question(draft))
+
+        result = self._response(plan_items, not_allowed, questions, budget, t0, models_used, verify_status, stats)
+        if trace:
+            result["_trace"] = self._trace(analysis, retrieved, raw_draft, labels, budget, t0, stats)
+        return result
+
+    async def _understand(self, scenario: str, chain: list[str], budget: RequestBudget, models_used: list) -> dict:
+        """Actors, issues and search queries for the scenario. {} if the output is unusable: retrieval then
+        searches with the scenario text alone."""
+        try:
+            return await self._json_step("understand", chain, prompts.UNDERSTAND_SYSTEM,
+                                         prompts.understand_user(scenario), budget, models_used)
+        except PipelineError:
+            return {}
+
+    async def _retrieve(self, scenario: str, analysis: dict) -> list:
+        queries = [str(q) for q in (analysis.get("queries") or []) if q][:MAX_QUERIES]
+        queries += [str(i) for i in (analysis.get("issues") or [])][:MAX_ISSUE_QUERIES]
+        # Embedding is CPU-bound: run it in a worker thread so the event loop keeps serving other requests.
+        return await asyncio.to_thread(self.retriever.search, [scenario] + queries)
+
+    async def _draft(self, scenario: str, analysis: dict, excerpts: str, chain: list[str],
+                     budget: RequestBudget, models_used: list) -> dict:
+        user = prompts.draft_user(scenario, analysis, excerpts)
+        draft = await self._json_step("draft", chain, prompts.DRAFT_SYSTEM, user, budget, models_used)
+        return await self._expand_if_thin(draft, analysis, chain, prompts.DRAFT_SYSTEM, user, budget, models_used)
+
+    def _check_quotes(self, plan: list[dict], not_allowed: list[dict], labels: dict, stats: dict):
+        """Returns (plan, not_allowed) with only verified citations, and the [(item, sources)] supported only by
+        superseded documents."""
         def page_text(d, p):
             return self.index.pages.get((d, p), "")
-        plan_items = check_citations(plan_items, labels, page_text, stats, self.index.doc_pages)
-        na_items = check_citations(na_items, labels, page_text, stats, self.index.doc_pages)
-        # Items supported only by a superseded document: the point may still matter, but we cannot
-        # cite it as current, so it becomes an open question that says so.
-        for item, sources in stats.pop("superseded_only", []):
-            old = ", ".join(f"{d.split('_')[0]} (replaced by {(rb or '?').split('_')[0]})" for d, rb in sources)
-            open_q.append({"question": f"Does this still apply: {item.get('step') or item.get('what')}?",
-                           "why_unclear": f"Only found in superseded document {old}; "
-                                          "the document in force does not repeat it in the retrieved excerpts."})
+        plan, sup_plan = check_citations(plan, labels, page_text, stats, self.index.doc_pages)
+        not_allowed, sup_na = check_citations(not_allowed, labels, page_text, stats, self.index.doc_pages)
+        return plan, not_allowed, sup_plan + sup_na
 
-        # 4b. LLM support check (optional step)
-        verify_status = "skipped"
-        if sel["verify"].model != SKIP and (plan_items or na_items):
-            try:
-                plan_items, na_items, rejected = await self._llm_verify(plan_items, na_items, sel["verify"].chain,
-                                                                        budget, models_used, stats)
-                verify_status = "done"
-                # A rejected claim is kept as an open question, not deleted: a wrong rejection then
-                # costs little, and a right one still keeps the claim out of the plan.
-                for claim, reason in rejected:
-                    open_q.append({"question": claim,
-                                   "why_unclear": f"The verification step found the cited text does not clearly "
-                                                  f"support this ({reason or 'no reason given'})."})
-            except BudgetExceeded:
-                verify_status = "skipped_budget"   # answer is already paid for; return it, flagged
-            except (AllModelsFailed, PipelineError) as e:
-                log.warning("verify step unavailable: %s", e)
-                verify_status = "unavailable"
+    async def _verify_support(self, plan: list[dict], not_allowed: list[dict], verify: StepSelection,
+                              budget: RequestBudget, models_used: list, stats: dict):
+        """Returns (plan, not_allowed, open questions for the rejected claims, status). A rejected claim becomes an
+        open question rather than vanishing: a wrong rejection then costs little, and a right one still keeps the
+        claim out of the plan. If the check cannot run, the answer is returned unchecked and the status says why."""
+        if verify.model == SKIP or not (plan or not_allowed):
+            return plan, not_allowed, [], "skipped"
+        try:
+            plan, not_allowed, rejected = await self._llm_verify(plan, not_allowed, verify.chain, budget,
+                                                                 models_used, stats)
+        except BudgetExceeded:
+            return plan, not_allowed, [], "skipped_budget"   # the answer is already paid for: return it, flagged
+        except (AllModelsFailed, PipelineError) as e:
+            log.warning("verify step unavailable: %s", e)
+            return plan, not_allowed, [], "unavailable"
+        questions = [{"question": claim,
+                      "why_unclear": "The verification step found the cited text does not clearly "
+                                     f"support this ({reason or 'no reason given'})."}
+                     for claim, reason in rejected]
+        return plan, not_allowed, questions, "done"
 
-        # 4c. quotes in the response: at most 25 verbatim words (after 4b judged the full quotes)
-        trim_citations(plan_items, stats)
-        trim_citations(na_items, stats)
-
-        # Never an empty 200 without explanation: say why there is no plan.
-        drafted = len(draft.get("plan") or []) + len(draft.get("not_allowed") or [])
-        if not plan_items and not na_items:
-            if drafted:
-                why = (f"The model drafted {drafted} item(s), but none survived verification: their quotes were not "
-                       "found on the cited pages, were not supported (see the 'Not confirmed' questions), or came "
-                       "only from superseded documents.")
-            else:
-                why = "The model did not draft any plan step or prohibition from the retrieved excerpts."
-            open_q.insert(0, {"question": "The documents found did not support a confident plan for this scenario. "
-                                          "Can it be rephrased with more detail "
-                                          "(who is involved, what they want to do)?",
-                              "why_unclear": why})
-
-        result = {
+    def _response(self, plan, not_allowed, questions, budget: RequestBudget, t0: float, models_used: list,
+                  verify_status: str, stats: dict) -> dict:
+        return {
             "plan": [{"step": str(i.get("step", "")), "why": str(i.get("why", "")), "citations": i["citations"]}
-                     for i in plan_items],
+                     for i in plan],
             "not_allowed": [{"what": str(i.get("what", "")), "alternative": str(i.get("alternative", "")),
-                             "citations": i["citations"]} for i in na_items],
+                             "citations": i["citations"]} for i in not_allowed],
             "open_questions": [{"question": str(i.get("question", "")), "why_unclear": str(i.get("why_unclear", ""))}
-                               for i in open_q if i.get("question")],
+                               for i in questions if i.get("question")],
             "usage": {
                 "cost_usd": round(budget.spent_usd, 6),
                 "input_tokens": budget.input_tokens,
@@ -318,23 +365,26 @@ class Planner:
                                  **{k: v for k, v in stats.items() if k != "dropped"}},
             },
         }
-        if trace:
-            result["_trace"] = {
-                "analysis": analysis,
-                "retrieved": [{"label": f"C{n}", "chunk_id": r.chunk.chunk_id, "document": r.chunk.document,
-                               "page": r.chunk.page}
-                              for n, r in enumerate(retrieved, 1)],
-                "raw_draft": raw_draft,
-                "labels": {k: {"document": r.chunk.document, "page": r.chunk.page} for k, r in labels.items()},
-                "nominal_cost_usd": sum(c.cost_usd for c in budget.calls),
-                # wall time plus the original duration of calls served from cache
-                "nominal_latency_ms": round((time.perf_counter() - t0) * 1000
-                                            + sum(c.latency_ms for c in budget.calls if c.cached), 1),
-                "calls": [{"step": c.step.split(":")[0], "model": c.model_id, "in": c.input_tokens,
-                           "out": c.output_tokens, "cached": c.cached} for c in budget.calls],
-                "dropped": stats.get("dropped", []),
-            }
-        return result
+
+    @staticmethod
+    def _trace(analysis: dict, retrieved: list, raw_draft: dict, labels: dict, budget: RequestBudget, t0: float,
+               stats: dict) -> dict:
+        """What evaluation and debugging need beyond the response: inputs, the unverified draft, every call."""
+        return {
+            "analysis": analysis,
+            "retrieved": [{"label": f"C{n}", "chunk_id": r.chunk.chunk_id, "document": r.chunk.document,
+                           "page": r.chunk.page}
+                          for n, r in enumerate(retrieved, 1)],
+            "raw_draft": raw_draft,
+            "labels": {k: {"document": r.chunk.document, "page": r.chunk.page} for k, r in labels.items()},
+            "nominal_cost_usd": sum(c.cost_usd for c in budget.calls),
+            # wall time plus the original duration of calls served from cache
+            "nominal_latency_ms": round((time.perf_counter() - t0) * 1000
+                                        + sum(c.latency_ms for c in budget.calls if c.cached), 1),
+            "calls": [{"step": c.step.split(":")[0], "model": c.model_id, "in": c.input_tokens,
+                       "out": c.output_tokens, "cached": c.cached} for c in budget.calls],
+            "dropped": stats.get("dropped", []),
+        }
 
     def _source(self, document: str) -> str:
         """How the verifier sees a quote's document: number, issuer and type, and the date it is in force from

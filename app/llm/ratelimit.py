@@ -161,8 +161,3 @@ class RateLimiter:
         if now < self._paused_until and self.pause_reason == "daily":
             return True
         return self.tpd is not None and self.day_remaining() < tokens
-
-    # -- introspection for tests / metrics
-    def window_usage(self) -> tuple[int, int]:
-        self._prune(self._clock())
-        return len(self._events), sum(e.tokens for e in self._events)
