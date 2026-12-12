@@ -1,0 +1,8 @@
+{
+  "scenarios": 27,
+  "runs_per_scenario": 3,
+  "failed_calls": 5,
+  "mean_gold_page_recall": 0.8617,
+  "mean_spread_between_samples": 0.1031,
+  "scenarios_with_identical_queries": 0
+}

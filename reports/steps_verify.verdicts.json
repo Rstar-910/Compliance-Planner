@@ -1,0 +1,359 @@
+{
+ "model": "nv-nemotron-ultra",
+ "claims": "verify_claims.jsonl",
+ "summary": {
+  "claims": 42,
+  "supported": 20,
+  "runs": 3,
+  "verdicts": 126,
+  "false_rejection_rate": 0.05,
+  "false_acceptance_rate": 0.1818,
+  "agreement": 0.881,
+  "failed_calls": 0,
+  "claims_with_changing_verdict": 0,
+  "in_the_original_runs": {
+   "verdicts": 42,
+   "false_rejection_rate": 0.05,
+   "false_acceptance_rate": 0.0909,
+   "agreement": 0.9286
+  }
+ },
+ "verdicts": {
+  "V01": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V02": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V03": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V04": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V05": {
+   "label": "unsupported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V06": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V07": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V08": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V09": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V10": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V11": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V12": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V13": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V14": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V15": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V16": {
+   "label": "unsupported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V17": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V18": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V19": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V20": {
+   "label": "unsupported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V21": {
+   "label": "supported",
+   "accepted": [
+    false,
+    false,
+    false
+   ]
+  },
+  "V22": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V23": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V24": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V25": {
+   "label": "unsupported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V26": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V27": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V28": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V29": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V30": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V31": {
+   "label": "unsupported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V32": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V33": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V34": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V35": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V36": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V37": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V38": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V39": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V40": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V41": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  },
+  "V42": {
+   "label": "supported",
+   "accepted": [
+    true,
+    true,
+    true
+   ]
+  }
+ }
+}

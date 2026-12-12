@@ -1,0 +1,75 @@
+{
+  "model": "nv-nemotron-ultra",
+  "claims": 42,
+  "supported": 20,
+  "runs": 3,
+  "verdicts": 126,
+  "false_rejection_rate": 0.05,
+  "false_acceptance_rate": 0.1818,
+  "agreement": 0.881,
+  "failed_calls": 0,
+  "claims_with_changing_verdict": 0,
+  "in_the_original_runs": {
+    "verdicts": 42,
+    "false_rejection_rate": 0.05,
+    "false_acceptance_rate": 0.0909,
+    "agreement": 0.9286
+  }
+}
+[
+ {
+  "id": "V05",
+  "scenario": "U02",
+  "label": "unsupported",
+  "accepted": [
+   true,
+   true,
+   true
+  ],
+  "note": "whether retraining is a 'change in logic' is not stated (the open question of U02)"
+ },
+ {
+  "id": "V16",
+  "scenario": "N13",
+  "label": "unsupported",
+  "accepted": [
+   true,
+   true,
+   true
+  ],
+  "note": "adds market risks and no assured returns to the consent quote"
+ },
+ {
+  "id": "V21",
+  "scenario": "N23",
+  "label": "supported",
+  "accepted": [
+   false,
+   false,
+   false
+  ],
+  "note": "doc 03 p.3 states it exactly; the verifier was likely misled by doc 11 p.42's contradictory wording"
+ },
+ {
+  "id": "V25",
+  "scenario": "N22",
+  "label": "unsupported",
+  "accepted": [
+   true,
+   true,
+   true
+  ],
+  "note": "borderline: 'before sending any trading calls' is not in the cited quotes (it is on doc 15 p.16, not cited)"
+ },
+ {
+  "id": "V31",
+  "scenario": "N19",
+  "label": "unsupported",
+  "accepted": [
+   true,
+   true,
+   true
+  ],
+  "note": "a third-party trading app is not an algo provider (doc 07 p.1 allows such apps); the alternative adds a net-worth figure"
+ }
+]

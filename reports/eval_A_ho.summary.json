@@ -1,0 +1,231 @@
+{
+  "n": 20,
+  "ok": 19,
+  "unjudged": 0,
+  "accuracy": 0.69792,
+  "citation_recall": 0.9,
+  "hallucination_rate": 0.017544,
+  "raw_hallucination_rate": 0.005682,
+  "quality": 0.78275,
+  "cost_per_answer": 0.014572,
+  "p50_latency_ms": 35028.7,
+  "p95_latency_ms": 85537.3,
+  "judge_cost_usd": 0.012604,
+  "judges": {
+    "groq-gpt-oss-120b": 19
+  },
+  "violations": 1,
+  "violation_rate": 0.05,
+  "hedging_rate": 0.0,
+  "section_accuracy": {
+    "plan": 0.6383,
+    "not_allowed": 1.0,
+    "open_question": 0.8
+  },
+  "ci95": {
+    "quality": [
+      0.6485,
+      0.8918
+    ],
+    "accuracy": [
+      0.5312,
+      0.8396
+    ],
+    "citation_recall": [
+      0.75,
+      1.0
+    ],
+    "hallucination_rate": [
+      0.0,
+      0.053
+    ]
+  },
+  "models": {
+    "understand": [
+      "nv-nemotron-ultra"
+    ],
+    "draft": [
+      "nv-nemotron-ultra"
+    ],
+    "verify": [
+      "nv-nemotron-ultra"
+    ]
+  },
+  "judge": {
+    "primary": "groq-gpt-oss-120b",
+    "alternate": "nv-minimax-flash"
+  },
+  "eval_spend_usd": 0.304036,
+  "run": {
+    "started_utc": "2026-12-12T06:13:08+00:00",
+    "git_commit": "e30973e",
+    "uncommitted_changes": false,
+    "eval_file": "eval/scenarios.jsonl",
+    "split": "held_out",
+    "limit": 0,
+    "ids": null,
+    "no_fallback": true,
+    "max_retries": 7,
+    "cache": false,
+    "config_sha256": {
+      "models.yaml": "ecbbd8a6d4bf",
+      "pipeline.yaml": "3678fb106065",
+      "selected.yaml": "49f2cd79e95d"
+    },
+    "scenarios_sha256": "d567216903e4"
+  },
+  "by_split": {
+    "held_out": {
+      "n": 20,
+      "ok": 19,
+      "unjudged": 0,
+      "quality": 0.78275,
+      "accuracy": 0.69792,
+      "citation_recall": 0.9,
+      "hallucination_rate": 0.017544,
+      "hedging_rate": 0.0,
+      "violations": 1,
+      "cost_per_answer": 0.014572,
+      "ci95": {
+        "quality": [
+          0.6485,
+          0.8918
+        ],
+        "accuracy": [
+          0.5312,
+          0.8396
+        ],
+        "citation_recall": [
+          0.75,
+          1.0
+        ],
+        "hallucination_rate": [
+          0.0,
+          0.053
+        ]
+      }
+    }
+  },
+  "by_category": {
+    "amended": {
+      "n": 5,
+      "ok": 5,
+      "unjudged": 0,
+      "quality": 0.735,
+      "accuracy": 0.625,
+      "citation_recall": 0.8,
+      "hallucination_rate": 0.0,
+      "hedging_rate": 0.0,
+      "violations": 0,
+      "cost_per_answer": 0.012099,
+      "ci95": {
+        "quality": [
+          0.445,
+          0.97
+        ],
+        "accuracy": [
+          0.275,
+          0.95
+        ],
+        "citation_recall": [
+          0.4,
+          1.0
+        ],
+        "hallucination_rate": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "not_allowed": {
+      "n": 7,
+      "ok": 7,
+      "unjudged": 0,
+      "quality": 0.9,
+      "accuracy": 0.833343,
+      "citation_recall": 1.0,
+      "hallucination_rate": 0.0,
+      "hedging_rate": 0.0,
+      "violations": 0,
+      "cost_per_answer": 0.012639,
+      "ci95": {
+        "quality": [
+          0.8143,
+          0.9714
+        ],
+        "accuracy": [
+          0.6905,
+          0.9524
+        ],
+        "citation_recall": [
+          1.0,
+          1.0
+        ],
+        "hallucination_rate": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "plan": {
+      "n": 9,
+      "ok": 8,
+      "unjudged": 0,
+      "quality": 0.766667,
+      "accuracy": 0.685189,
+      "citation_recall": 0.888889,
+      "hallucination_rate": 0.0,
+      "hedging_rate": 0.0,
+      "violations": 0,
+      "cost_per_answer": 0.01758,
+      "ci95": {
+        "quality": [
+          0.5278,
+          0.9556
+        ],
+        "accuracy": [
+          0.4167,
+          0.9259
+        ],
+        "citation_recall": [
+          0.6667,
+          1.0
+        ],
+        "hallucination_rate": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "unsettled": {
+      "n": 5,
+      "ok": 5,
+      "unjudged": 0,
+      "quality": 0.811,
+      "accuracy": 0.725,
+      "citation_recall": 1.0,
+      "hallucination_rate": 0.071429,
+      "hedging_rate": 0.0,
+      "violations": 1,
+      "cost_per_answer": 0.012674,
+      "ci95": {
+        "quality": [
+          0.696,
+          0.924
+        ],
+        "accuracy": [
+          0.5083,
+          0.9083
+        ],
+        "citation_recall": [
+          1.0,
+          1.0
+        ],
+        "hallucination_rate": [
+          0.0,
+          0.2609
+        ]
+      }
+    }
+  }
+}

@@ -33,33 +33,83 @@ Other endpoints:
 
 ## Results
 
-Every run below answers all 34 eval scenarios (28 dev, 6 held-out) and is graded by the same judge (GPT-OSS-120B on
-Groq) with the same scoring. Intervals are 95% bootstrap intervals over scenarios. Each run's files are in `reports/`:
-per-scenario CSV, full answers with judge verdicts and traces, and a summary.
+The eval set has 48 scenarios: 28 dev and 20 held-out. 14 of the held-out ones were added after the review
+submission, written from the documents before any system was run on them. Every run is graded by the same judge
+(GPT-OSS-120B on Groq) with the same scoring. Intervals are 95% bootstrap intervals over scenarios, and comparisons are
+paired scenario by scenario (`python -m eval.compare`). Each run's files are in `reports/`: per-scenario CSV, full
+answers with judge verdicts and traces, and a summary.
+
+| Run (all 48 scenarios) | Quality [95% CI] | Dev | Held-out | Accuracy | Citation recall | Hallucination | Cost / answer | Latency p50 / p95 |
+|---|---|---|---|---|---|---|---|---|
+| **Current** (`eval`) | **0.815 [0.76, 0.87]** | 0.836 | 0.787 | 0.721 | 0.946 | 3.5% | $0.0145 | 49 s / 88 s |
+| Review submission (`eval_shipped` + `eval_ship_ho`) | 0.783 [0.72, 0.84] | 0.806 | 0.751 | 0.683 | 0.935 | 7.4% | $0.0121 | 47 s / 78 s |
+
+Both use Nemotron-ultra (NVIDIA's API) on every step. What changed since the review submission:
+- **Retrieval adds the adjacent chunk on the same page for each of the 6 best hits** (`neighbors: 6`), because a
+  rule often continues in the next clause. The sentence stating the rule, not just its page, then reaches the drafter
+  for 13 of 18 hand-labelled key points instead of 8 (see Step-wise evaluation).
+- **The verifier is told each document's in-force date** and the date answers are given as of.
+- **A draft cut off at the output limit is asked again in a compact form**, and if that is cut off too, its complete
+  items are kept. Before, a scenario with many requirements could lose its whole answer.
+
+Paired over the 48 scenarios, quality rose by +0.032 [−0.014, +0.080] and hallucinations fell from 6.7% to 3.2%
+(per-scenario means). Every split and category moved up except not-allowed (−0.021): dev +0.029, held-out +0.035,
+amended +0.061, unsettled +0.138. Cost rose by +$0.0024 per answer (+20%, from the larger context). The quality gain
+is consistent, but one run of each cannot rule out noise.
+
+**How noisy one run is.** Before choosing the current version, two candidates were run on the 20 held-out scenarios:
+
+| Held-out run (20 scenarios) | Quality | Answered |
+|---|---|---|
+| Review submission (`eval_ship_ho`) | 0.693 | 20 |
+| A: current retrieval and verifier, plus a draft rule "give every requirement its own step" (`eval_A_ho`) | 0.783 | 19 |
+| C: current retrieval and verifier, without that rule (`eval_C_ho`) | 0.783 | 19 |
+| Current: C plus the cut-off repair (`eval`) | 0.787 | 20 |
+
+- **A and C tied** (paired difference 0.000), so C shipped: it is one rule simpler.
+- **Both lost N12** to a draft cut off at the output limit. That loss is what the repair fixes; with it, N12 is
+  answered.
+- **C and the current version differ only in that repair.** On the 19 scenarios both answered they still differ by
+  −0.045 [−0.145, +0.039]. That is the noise of a single run.
+- **The review submission's held-out run was a low draw.** The same code scored the 6 original held-out scenarios at
+  0.875 in `eval_shipped`, which is why it scores 0.751 on held-out in the first table.
+- **The cause** is mostly the understand step: it writes different search queries on every run (none of 6 scenarios
+  got the same queries twice), and the excerpts, the draft and the score follow. Step-wise evaluation (below) measures
+  each step with the others held fixed.
+
+Other findings from the current run:
+- **Hallucinations.** 11 of the 846 drafted quotes were not in any excerpt sent. The deterministic check dropped
+  those citations, and any item left without one, so no returned quote fails it. The LLM verifier moved 28 claims
+  to open questions. The 3.5% that remains is the judge finding a quote that does not support its claim.
+- **One answer (U05) was returned without the LLM check.** NVIDIA was rate-limiting for a few minutes. The answer is
+  flagged (`verification.llm_check: unavailable`, and the `X-Verification` header) and is counted as it is.
+- **Weakest section: plan.** Plan key points score 0.63, against 0.88 for not-allowed and 0.91 for open questions.
+  They are 131 of the 171 key points, so they decide most of the accuracy.
+- **Weakest category: amended** (0.70). One example is S10, whose key turns on a November 2026 amendment that drops call
+  recording for institutional clients. It was answered right in 2 of the 5 runs made while building this version.
+  The others follow the February master circular, which predates the amendment. Every quote in those answers is
+  faithful, so neither verify check can catch them: the drafter picked the older document.
+
+### Earlier runs (34-scenario set: 28 dev, 6 held-out)
 
 | Run | understand / draft / verify | Quality [95% CI] | Accuracy | Citation recall | Hallucination | Cost / answer | Latency p50 / p95 |
 |---|---|---|---|---|---|---|---|
 | Baseline, before tuning (`eval_baseline`) | ultra / ultra / ultra | 0.743 [0.66, 0.82] | 0.646 | 0.824 | 2.6% | $0.0103 | 53 s / 122 s |
 | After tuning (`eval_p5e_dev` + `_heldout`) | ultra / ultra / ultra | 0.822 [0.75, 0.89] | 0.745 | 0.933 | 3.8% | $0.0120 | 77 s / 151 s |
-| **Shipped, latest code** (`eval`) | ultra / ultra / ultra | **0.818 [0.75, 0.88]** | 0.743 | 0.945 | 9.7% | $0.0121 | 43 s / 77 s |
+| Review submission (`eval_shipped`) | ultra / ultra / ultra | 0.818 [0.75, 0.88] | 0.743 | 0.945 | 9.7% | $0.0121 | 43 s / 77 s |
 | Budget profile (`eval_budget`) | ultra / flash-lite / skip | 0.773 [0.71, 0.83] | 0.687 | 0.910 | 6.2% | $0.0020 | 14 s / 28 s |
 
 ("ultra" is Nemotron-ultra on NVIDIA's API; "flash-lite" is Gemini Flash-Lite.)
 
-- **Tuning gain:** on the dev split, paired scenario by scenario, quality rose by +0.071 [+0.014, +0.133] over the
-  baseline (`python -m eval.compare reports/eval_baseline.csv reports/eval_p5e_dev.csv`).
-- **Two runs of the shipped system:** the latest run differs from the tuned one only by the clause-number fix in
-  extraction. Paired over all 34 scenarios they differ by −0.004 [−0.061, +0.054], so they are two measurements of
-  the same system: dev 0.808 / 0.806, held-out 0.890 / 0.875. Single scenarios move by up to ±0.37 between runs,
-  because the understand step writes different search queries each time.
-- **Hallucinations:** in every run above, no claim had a quote that is not on its cited page (the deterministic
-  check). All the hallucinations counted are the judge saying a quote does not support its claim. That verdict varies
-  between runs (3.8% and 9.7% for the same system), mostly on not-allowed items written as the reverse of a
-  requirement ("NOT ALLOWED: accepting orders above the OPS limit", quoting "the broker shall reject… orders exceeding
-  the OPS limit").
+- **Tuning gain:** on the dev split, quality rose by +0.071 [+0.014, +0.133] over the baseline
+  (`python -m eval.compare reports/eval_baseline.csv reports/eval_p5e_dev.csv`).
+- **Two runs of the same system:** the review-submission run differs from the tuned one only by the clause-number fix in
+  extraction. Paired over all 34 scenarios they differ by −0.004 [−0.061, +0.054]. Single scenarios move by up to
+  ±0.37 between runs.
+- **The judge's hallucination verdicts vary between runs** (3.8% and 9.7% for the same system). Most are on not-allowed
+  items written as the reverse of a requirement ("NOT ALLOWED: accepting orders above the OPS limit", quoting "the
+  broker shall reject… orders exceeding the OPS limit").
 - **Latency** depends mostly on the provider's load at the time: the same configuration ran at 77 s and 43 s median.
-- **Weakest section:** plan key points score 0.60 on average, against 0.93 for not-allowed points (latest run). They are
-  92 of the 119 points, so they decide most of the accuracy.
 
 ## Configuring models and keys
 
@@ -246,6 +296,35 @@ A snapshot records a fingerprint of the index, and a replay refuses one made wit
 dev scenarios only; held-out ones are measured, never tuned on. Page recall alone hid a real gap. On the 18 labelled
 points, the rule's text reached the drafter for 8 with `neighbors: 0` and 13 with `neighbors: 6`, while gold-page recall
 was 0.928 for both.
+
+**The understand step, sampled** (`reports/steps_understand.json`): 3 samples for each of 27 dev scenarios (5 of 84
+calls were throttled away). No scenario got the same queries twice. The gold-page recall of its queries, averaged per
+scenario, is 0.86, and it moves by 0.10 on average between two samples of one scenario. The final run's own queries
+give 0.89 on the same average. This is where most of the run-to-run noise starts.
+
+**The verifier on 42 labelled claims** (`reports/steps_verify.txt`, every verdict in `steps_verify.verdicts.json`).
+The claims were taken from real runs: all 21 the verifier had rejected, and 21 of the ones it had accepted, drawn at
+random. Each was labelled by hand on the same evidence the verifier sees. Nemotron-ultra, 3 runs:
+
+| | Supported claims rejected | Unsupported claims kept | Verdicts that changed between runs |
+|---|---|---|---|
+| Re-checked (3 runs, 126 verdicts) | 1 of 20 (5%) | 4 of 22 (18%) | 0 of 42 claims |
+| In the original runs | 1 of 20 | 2 of 22 | |
+
+- **The false rejection (V21) is a hard case.** Its two quotes disagree: doc 03 p.3 says algo orders below the
+  threshold need no registration, and the newer doc 11 p.42 says they "would require registration". SEBI's circular
+  agrees with doc 03 and prevails, but it was not cited, so the verifier sided with the newer quote. A rejected claim
+  becomes an open question, so this costs completeness, not correctness.
+- **The false acceptances:** claims that add a condition the quote does not state ("before sending any calls"), or
+  that apply a rule to the wrong kind of entity (a third-party trading app treated as an algo provider).
+- **On the same input the verdict never changed.** But 2 claims rejected in their original run (V05, V16) were kept
+  every time here. The verifier is unchanged since those runs; the difference is that there they were checked
+  together with the other 10 to 13 claims of the same answer, and here with at most one other. So a verdict likely
+  depends on which claims share the call (not yet tested directly).
+- **The sample is weighted towards rejections** (half the claims, against about 3% of all claims verified), so the
+  rates compare verifiers; they are not the rates in production. The run sends one batch at a time and retries a
+  failed batch after a pause, because NVIDIA throttles many short calls well below its configured 40 requests a
+  minute.
 
 ### Diagnosing quality
 
