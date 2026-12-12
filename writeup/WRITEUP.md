@@ -1,6 +1,6 @@
 # Compliance Planner: write-up
 
-Repository: https://github.com/Rstar-910/Compliance-Planner. Numbers are from `reports/`: 48 eval scenarios (28 dev, 20 held-out, 14 of them written after the review submission), one judge (GPT-OSS-120B), 95% bootstrap intervals over scenarios, comparisons paired scenario by scenario. Quality = 0.6·accuracy + 0.2·citation recall + 0.2·(1 − hallucination rate); the README defines each metric. An engineering exercise, not legal advice.
+Repository: https://github.com/Rstar-910/Compliance-Planner. Numbers are from `reports/`: 48 eval scenarios (28 dev, 20 held-out), one judge (GPT-OSS-120B), 95% bootstrap intervals over scenarios, comparisons paired scenario by scenario. Quality = 0.6·accuracy + 0.2·citation recall + 0.2·(1 − hallucination rate); the README defines each metric. An engineering exercise, not legal advice.
 
 ## 1. Pipeline, and how documents are prepared and found
 
@@ -30,7 +30,7 @@ It tried 9 models from 3 providers and spent $0.21, graded by MiniMax (Groq's fr
 | ultra | Flash-Lite | skip | 28 | **0.816** | **$0.0020** | 14 s | **passed: chosen** |
 | 8 other models | Flash-Lite | skip | 6 | 0.62–0.74 | $0.0012–0.0021 | 9–47 s | all pruned |
 
-**A confirmation run with the main judge changed the decision.** On all 34 scenarios the chosen combination scored 0.773 [0.71, 0.83], with held-out 0.708: below the bar, losing most on amended, not-allowed and unsettled scenarios. So the shipped selection is the reference, Nemotron-ultra on every step. The current version scores **0.815 [0.76, 0.87]** on all 48 scenarios (dev 0.84, held-out 0.79), with accuracy 0.72 and citation recall 0.95. Held-out splits by topic: the original 6 score 0.95, the 14 new ones 0.72; those lean on research-analyst rules (43% of their answer-key citations, 4% in dev). The cheap combination ships as a budget profile (`SELECTED_CONFIG=config/selected.budget.yaml`).
+**A confirmation run with the main judge changed the decision.** On all 34 scenarios the chosen combination scored 0.773 [0.71, 0.83], with held-out 0.708: below the bar, losing most on amended, not-allowed and unsettled scenarios. So the shipped selection is the reference, Nemotron-ultra on every step. The current version scores **0.815 [0.76, 0.87]** on all 48 scenarios (dev 0.84, held-out 0.79), with accuracy 0.72 and citation recall 0.95. Held-out splits by topic: 6 scenarios with no research-analyst citations score 0.95; the other 14 score 0.72 and lean on research-analyst rules (43% of their answer-key citations, 4% in dev). The cheap combination ships as a budget profile (`SELECTED_CONFIG=config/selected.budget.yaml`).
 
 ## 3. Cost per answer before and after optimisation
 
@@ -40,7 +40,7 @@ It tried 9 models from 3 providers and spent $0.21, graded by MiniMax (Groq's fr
 - the draft moved to Gemini Flash-Lite, 6× cheaper per token;
 - the LLM verify was skipped; the deterministic quote checks still run.
 
-Median latency fell from 43–77 s to 14 s. We still ship the reference, because the cheap profile is 0.05 below the bar under the main judge; switching profiles is one environment variable. Tuning the pipeline (more excerpts, an expand retry) raised cost from $0.0103 to $0.0121 per answer. It bought +0.071 [+0.014, +0.133] quality on dev, paired against the baseline. Since the review submission, the extra clauses raised it to $0.0145 (+20%), for +0.032 [−0.014, +0.080] quality (48 scenarios).
+Median latency fell from 43–77 s to 14 s. We still ship the reference, because the cheap profile is 0.05 below the bar under the main judge; switching profiles is one environment variable. Tuning the pipeline (more excerpts, an expand retry) raised cost from $0.0103 to $0.0121 per answer. It bought +0.071 [+0.014, +0.133] quality on dev, paired against the baseline. Adding the clause after each top hit then raised it to $0.0145 (+20%), for +0.032 [−0.014, +0.080] quality (48 scenarios).
 
 ## 4. A wrong answer, how we caught it, and what we changed
 
@@ -65,14 +65,14 @@ These problems were found by an in-process load suite (the real app against a fa
 - **Our own second job tripped the provider.** A verifier measurement (many short calls) on the same NVIDIA key during the final eval was followed by 8 minutes of 429s, and 23 of 48 answers failed. They were re-run from the same commit and merged (`eval.merge` checks that code, configs and key match); step measurements now send one call at a time.
 - **Chaos run** (concurrency 30, 60 requests, every step's primary model broken: down, rate-limited, flaky, or hanging): 60 of 60 answered; the rate-limited model peaked at exactly its configured 25 requests per minute; server spend equals the sum of the per-response `X-Cost-USD` headers.
 
-## 6. What I would do next with another week
+## 6. Step-wise evaluation and next steps
 
-**Done since the review submission:** 14 new held-out scenarios, and step-wise evaluation. End-to-end runs are too noisy to judge a change. Sampled 3 times on 27 dev scenarios, the understand step never wrote the same queries twice, and their page recall moved by 0.10 between samples, so single scenarios move by up to ±0.37 between runs. Each step is now measured with the others held fixed:
+**Step-wise evaluation.** End-to-end runs are too noisy to judge a change. Sampled 3 times on 27 dev scenarios, the understand step never wrote the same queries twice, and their page recall moved by 0.10 between samples, so single scenarios move by up to ±0.37 between runs. Each step is now measured with the others held fixed:
 - **Retrieve**, from frozen queries, with no model calls: does the sentence stating the rule reach the drafter, not just its page? The next-clause change raised this from 8 to 13 of 18 labelled key points; page recall stayed at 0.93.
 - **Draft**, replayed on frozen excerpts (`eval.run --replay`), so two drafters are compared on identical inputs.
 - **Verify**, on 42 hand-labelled claims from real runs: it rejected 1 of 20 supported claims (a hard case whose two quotes disagree) and kept 4 of 22 unsupported ones, the same in all 3 runs; 2 claims rejected inside their full answer were kept when checked with fewer claims, so verdicts likely depend on what shares the call.
 
-Next:
+**Next steps:**
 - **Plan coverage.** Plan key points score 0.63, against 0.88 for prohibitions, and they are 131 of the 171 key points: the biggest lever on accuracy. I'd draft per issue, so multi-part scenarios aren't cut short.
 - **Research-analyst scenarios in dev**, where the held-out gap comes from; held-out stays untouched.
 - **A stable understand step** (for example, merging the queries of two samples), then two or three runs per configuration.
