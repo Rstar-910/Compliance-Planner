@@ -57,3 +57,45 @@ def test_cli_prints_one_line_and_exits_2(tmp_path, monkeypatch, capsys):
     assert e.value.code == 2
     err = capsys.readouterr().err
     assert err.startswith("config error: ") and "price_per_million_tokens.input" in err and "Traceback" not in err
+
+
+# ---------------------------------------------------------------- .env
+def test_env_example_works_as_copied(tmp_path, monkeypatch):
+    """The README says `cp .env.example .env`: that file must load as is, in docker compose and locally."""
+    import os
+
+    from app.config import ROOT, load_dotenv, load_settings
+    if not (ROOT / ".env.example").exists():
+        pytest.skip(".env.example is not copied into the image (compose reads .env on the host)")
+    text = (ROOT / ".env.example").read_text()
+    lines = [x for x in text.splitlines() if x.strip() and not x.lstrip().startswith("#")]
+    # docker compose reads "X=   # note" as the value "# note", so an unset variable must be commented out
+    assert not [x for x in lines if x.split("=", 1)[1].strip().startswith("#")]
+    env = {k: v for k, v in os.environ.items() if k not in {x.split("=", 1)[0].strip() for x in lines}}
+    monkeypatch.setattr(os, "environ", env)
+    (tmp_path / ".env").write_text(text)
+    load_dotenv(tmp_path / ".env")
+    s = load_settings()
+    assert s.total_budget_usd == 5.0 and s.per_request_cap_usd == 0.05 and env["OCR_MODE"] == "auto"
+
+
+@pytest.mark.parametrize("line, value", [
+    ("X=1", "1"), ("X=1   # note", "1"), ("X=   # note", ""), ("X=", ""), ('X="a # b"', "a # b"), ("X=a#b", "a#b"),
+])
+def test_dotenv_comments(tmp_path, monkeypatch, line, value):
+    from app.config import load_dotenv
+    monkeypatch.delenv("X", raising=False)
+    monkeypatch.setenv("X", "placeholder")
+    monkeypatch.delenv("X")                       # registered with monkeypatch, so the test leaves no X behind
+    (tmp_path / ".env").write_text(line + "\n")
+    load_dotenv(tmp_path / ".env")
+    assert __import__("os").environ["X"] == value
+
+
+def test_bad_as_of_date_is_a_config_error(monkeypatch):
+    from app.config import as_of_date
+    monkeypatch.setenv("AS_OF_DATE", "# optional")
+    with pytest.raises(ConfigError, match="AS_OF_DATE: expected a date"):
+        as_of_date()
+    monkeypatch.setenv("AS_OF_DATE", "2026-12-08")
+    assert str(as_of_date()) == "2026-12-08"

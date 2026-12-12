@@ -149,7 +149,10 @@ def load_settings() -> Settings:
 def as_of_date() -> date:
     """AS_OF_DATE (YYYY-MM-DD) decides which rules are in force; default: today."""
     v = os.environ.get("AS_OF_DATE", "").strip()
-    return date.fromisoformat(v) if v else date.today()
+    try:
+        return date.fromisoformat(v) if v else date.today()
+    except ValueError:
+        raise ConfigError(f"AS_OF_DATE: expected a date like 2026-12-08, or leave it unset; got {v!r}") from None
 
 
 def supersession_path() -> Path:
@@ -240,12 +243,13 @@ def load_dotenv(path: Path) -> None:
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
-        key, val = line.split("=", 1)
-        val = val.strip()
-        if val[:1] in "\"'" and val[-1:] == val[:1]:
+        key, raw = line.split("=", 1)
+        val = raw.strip()
+        if len(val) >= 2 and val[0] in "\"'" and val[-1] == val[0]:
             val = val[1:-1]
         else:
-            val = val.split(" #", 1)[0].strip()
+            # an unquoted value ends where a comment starts: "X=1  # note" -> "1", "X=   # note" -> ""
+            val = re.split(r"\s#", raw, maxsplit=1)[0].strip()
         os.environ.setdefault(key.strip(), val)
 
 
