@@ -83,6 +83,11 @@ Other findings from the current run:
   to open questions. The 3.5% that remains is the judge finding a quote that does not support its claim.
 - **One answer (U05) was returned without the LLM check.** NVIDIA was rate-limiting for a few minutes. The answer is
   flagged (`verification.llm_check: unavailable`, and the `X-Verification` header) and is counted as it is.
+- **Held-out is below dev, and the gap tracks topic.** The 6 original held-out scenarios score 0.95; the 14 added
+  after the review submission score 0.72. Those 14 lean on the research-analyst rules (docs 13–15): 43% of their
+  answer-key citations, against 4% in dev and none in the original 6. So the system is weaker on research-analyst
+  questions, which dev barely covers, although those documents are about 30% of the pages. The next step is
+  research-analyst scenarios in dev, tuned there, with held-out left untouched.
 - **Weakest section: plan.** Plan key points score 0.63, against 0.88 for not-allowed and 0.91 for open questions.
   They are 131 of the 171 key points, so they decide most of the accuracy.
 - **Weakest category: amended** (0.70). One example is S10, whose key turns on a November 2026 amendment that drops call

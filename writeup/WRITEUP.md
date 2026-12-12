@@ -1,6 +1,6 @@
 # Compliance Planner: write-up
 
-Repository: https://github.com/Rstar-910/Compliance-Planner. Numbers are from `reports/`: 48 eval scenarios (28 dev, 20 held-out, 14 of them written after the review submission), one judge (GPT-OSS-120B), 95% bootstrap intervals over scenarios, comparisons paired scenario by scenario. An engineering exercise, not legal advice.
+Repository: https://github.com/Rstar-910/Compliance-Planner. Numbers are from `reports/`: 48 eval scenarios (28 dev, 20 held-out, 14 of them written after the review submission), one judge (GPT-OSS-120B), 95% bootstrap intervals over scenarios, comparisons paired scenario by scenario. Quality = 0.6·accuracy + 0.2·citation recall + 0.2·(1 − hallucination rate); the README defines each metric. An engineering exercise, not legal advice.
 
 ## 1. Pipeline, and how documents are prepared and found
 
@@ -30,7 +30,7 @@ It tried 9 models from 3 providers and spent $0.21, graded by MiniMax (Groq's fr
 | ultra | Flash-Lite | skip | 28 | **0.816** | **$0.0020** | 14 s | **passed: chosen** |
 | 8 other models | Flash-Lite | skip | 6 | 0.62–0.74 | $0.0012–0.0021 | 9–47 s | all pruned |
 
-**A confirmation run with the main judge changed the decision.** On all 34 scenarios the chosen combination scored 0.773 [0.71, 0.83], with held-out 0.708: below the bar, losing most on amended, not-allowed and unsettled scenarios. So the shipped selection is the reference, Nemotron-ultra on every step. The current version scores **0.815 [0.76, 0.87]** on all 48 scenarios (dev 0.84, held-out 0.79), with accuracy 0.72 and citation recall 0.95. The cheap combination ships as a budget profile (`SELECTED_CONFIG=config/selected.budget.yaml`).
+**A confirmation run with the main judge changed the decision.** On all 34 scenarios the chosen combination scored 0.773 [0.71, 0.83], with held-out 0.708: below the bar, losing most on amended, not-allowed and unsettled scenarios. So the shipped selection is the reference, Nemotron-ultra on every step. The current version scores **0.815 [0.76, 0.87]** on all 48 scenarios (dev 0.84, held-out 0.79), with accuracy 0.72 and citation recall 0.95. Held-out splits by topic: the original 6 score 0.95, the 14 new ones 0.72; those lean on research-analyst rules (43% of their answer-key citations, 4% in dev). The cheap combination ships as a budget profile (`SELECTED_CONFIG=config/selected.budget.yaml`).
 
 ## 3. Cost per answer before and after optimisation
 
@@ -40,19 +40,19 @@ It tried 9 models from 3 providers and spent $0.21, graded by MiniMax (Groq's fr
 - the draft moved to Gemini Flash-Lite, 6× cheaper per token;
 - the LLM verify was skipped; the deterministic quote checks still run.
 
-Median latency fell from 43–77 s to 14 s. We still ship the reference, because the cheap profile is 0.05 below the bar under the main judge; switching profiles is one environment variable. Tuning the pipeline (more excerpts, an expand retry) raised cost from $0.0103 to $0.0121 per answer. It bought +0.071 [+0.014, +0.133] quality on dev, measured scenario by scenario against the baseline. Since the review submission, the extra clauses raised it to $0.0145 (+20%), for +0.032 [−0.014, +0.080] quality over the 48 scenarios.
+Median latency fell from 43–77 s to 14 s. We still ship the reference, because the cheap profile is 0.05 below the bar under the main judge; switching profiles is one environment variable. Tuning the pipeline (more excerpts, an expand retry) raised cost from $0.0103 to $0.0121 per answer. It bought +0.071 [+0.014, +0.133] quality on dev, paired against the baseline. Since the review submission, the extra clauses raised it to $0.0145 (+20%), for +0.032 [−0.014, +0.080] quality (48 scenarios).
 
 ## 4. A wrong answer, how we caught it, and what we changed
 
-**The scenario (S10):** a research analyst serving only mutual funds and insurers wants to stop recording calls from December 2026. Can it?
+**The scenario (S10):** an RA serving only mutual funds and insurers wants to stop recording calls from December 2026. Can it?
 
 **What the rule says.** The amended RA Regulations (doc 14 p.21) require "records of communication including emails, call recordings… with all clients", followed by: "Provided that the requirement to maintain call recordings of communications with clients which are institutional investors shall not be mandatory."
 
 - **The wrong answer** (baseline run): "Continue maintaining call recordings for all clients including institutional investors", citing the Feb 2026 master circular. Every quote was verbatim and on its page, so the deterministic check passed it. This was a wrong reading, not an invented citation.
 - **How we caught it.** Each eval scenario lists false statements a correct answer must not make; the judge flagged this answer for "Call recordings remain mandatory for institutional investor clients", and a hand check of 40 judge verdicts confirmed it.
-- **What we changed.** The draft prompt now lists documents newest in force first, with amend links. It also states precedence: a later or higher-ranked document wins on the point it changes, and an amended document still applies elsewhere.
+- **What we changed.** The draft prompt now lists documents newest in force first, with amend links, and states precedence: a later or higher-ranked document wins on the point it changes.
 - **Two later runs** fell short: one cited doc 14 p.21 (the right page) but read the main clause without its proviso; the next drafted the right answer, but the LLM verifier rejected it because the quote does not mention December 2026 (safe, but not useful).
-- **We gave the verifier each document's in-force date.** S10 still flips: it was right in 2 of the 5 runs made while building the current version, and the final run again follows the February master circular. Every quote is faithful, so no verify check can catch it: the drafter chose the older document. The fix belongs in the draft step, and draft replay (section 6) can now test it on fixed excerpts.
+- **We gave the verifier each document's in-force date.** S10 still flips: it was right in 2 of the 5 runs made while building the current version, and the final run again follows the February master circular. Every quote is faithful, so no verify check can catch it: the drafter chose the older document. The fix belongs in the draft step; draft replay can now test it on fixed excerpts.
 
 ## 5. What broke under parallel load or provider failure, and the fixes
 
@@ -62,18 +62,19 @@ These problems were found by an in-process load suite (the real app against a fa
 - **The budget refused requests while money was left.** Each in-flight call reserves its worst-case cost, and a draft reserves about twice what it costs. So parallel drafts locked out requests that could have been paid for. *Fix:* a request waits for reservations to settle, up to its deadline. With $0.15 for 30 requests, 20 now answer instead of 12, using 95% of the budget instead of 60%; the budget is never crossed.
 - **A long `Retry-After` stalled every request for 60 s.** A primary model returned 429 with `Retry-After: 60`, and later steps queued behind it. *Fix:* if the expected wait exceeds the queue limit, the call falls back to the next model at once.
 - **Free-tier surprises.** Groq's daily token cap stopped the optimiser mid-run (*fix:* the candidate is skipped and the search continues). Gemini's hidden thinking tokens truncated its JSON (*fix:* a capped reasoning effort).
-- **Our own second job tripped the provider.** A verifier measurement (many short calls) on the same NVIDIA key during the final eval was followed by 8 minutes of 429s, and 23 of 48 answers failed (fallback is off when measuring, so every answer is Nemotron-ultra's). NVIDIA throttles short calls well below the 40 requests a minute configured. The 23 were re-run from the same commit and merged (`eval.merge` refuses runs whose code, configs or answer key differ), and the measurement now sends one call at a time and retries failed batches after a pause.
+- **Our own second job tripped the provider.** A verifier measurement (many short calls) on the same NVIDIA key during the final eval was followed by 8 minutes of 429s, and 23 of 48 answers failed. They were re-run from the same commit and merged (`eval.merge` checks that code, configs and key match); step measurements now send one call at a time.
 - **Chaos run** (concurrency 30, 60 requests, every step's primary model broken: down, rate-limited, flaky, or hanging): 60 of 60 answered; the rate-limited model peaked at exactly its configured 25 requests per minute; server spend equals the sum of the per-response `X-Cost-USD` headers.
 
 ## 6. What I would do next with another week
 
-**Done since the review submission:** 14 new held-out scenarios, and step-wise evaluation. End-to-end runs are too noisy to judge a change. Sampled 3 times on 27 dev scenarios, the understand step never wrote the same queries twice, and their page recall moved by 0.10 between samples, so single scenarios move by up to ±0.37 between runs. Two runs that differ only in the cut-off repair differ by −0.045 [−0.145, +0.039] on the same 19 scenarios. Each step is now measured with the others held fixed:
-- **Retrieve**, from frozen queries, with no model calls: is the sentence stating the rule among the excerpts, not just its page? The next-clause change raised this from 8 to 13 of 18 labelled key points, while page recall stayed at 0.93.
+**Done since the review submission:** 14 new held-out scenarios, and step-wise evaluation. End-to-end runs are too noisy to judge a change. Sampled 3 times on 27 dev scenarios, the understand step never wrote the same queries twice, and their page recall moved by 0.10 between samples, so single scenarios move by up to ±0.37 between runs. Each step is now measured with the others held fixed:
+- **Retrieve**, from frozen queries, with no model calls: does the sentence stating the rule reach the drafter, not just its page? The next-clause change raised this from 8 to 13 of 18 labelled key points; page recall stayed at 0.93.
 - **Draft**, replayed on frozen excerpts (`eval.run --replay`), so two drafters are compared on identical inputs.
-- **Verify**, on 42 hand-labelled claims from real runs: it rejected 1 of 20 supported claims (a hard case whose two quotes disagree) and kept 4 of 22 unsupported ones, with the same verdicts in all 3 runs. But 2 claims it had rejected inside their full answer were kept when checked with fewer claims, so a verdict likely depends on what shares the call.
+- **Verify**, on 42 hand-labelled claims from real runs: it rejected 1 of 20 supported claims (a hard case whose two quotes disagree) and kept 4 of 22 unsupported ones, the same in all 3 runs; 2 claims rejected inside their full answer were kept when checked with fewer claims, so verdicts likely depend on what shares the call.
 
 Next:
 - **Plan coverage.** Plan key points score 0.63, against 0.88 for prohibitions, and they are 131 of the 171 key points: the biggest lever on accuracy. I'd draft per issue, so multi-part scenarios aren't cut short.
+- **Research-analyst scenarios in dev**, where the held-out gap comes from; held-out stays untouched.
 - **A stable understand step** (for example, merging the queries of two samples), then two or three runs per configuration.
 - **Precedence in the draft** (S10), tested with draft replay on the amended scenarios, the weakest category (0.70).
-- **Latency and cost.** The median is 49 s with Nemotron-ultra. A stronger cheap drafter, or routing per scenario (cheap first, escalating when verification drops claims), could bring the budget profile (14 s, $0.002) over the bar.
+- **Latency and cost.** Median 49 s with Nemotron-ultra; a stronger cheap drafter, or routing per scenario (cheap first, escalating when verification drops claims), could lift the budget profile (14 s, $0.002) over the bar.
