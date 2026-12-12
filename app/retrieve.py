@@ -128,11 +128,16 @@ class Retriever:
             if j not in picked and j not in extra:
                 extra.append(j)
 
-        out = []
-        for i in picked + extra:
-            c = self.index.chunks[i]
-            meta = self.index.doc_meta(c.document)
-            out.append(Retrieved(c, float(fused[i]), meta.get("status", "current"), str(meta.get("date", "")),
-                                 meta.get("issuer", ""), meta.get("replaced_by"), meta.get("doc_type", ""),
-                                 tuple(meta.get("amended_by") or ())))
-        return out
+        return [self._retrieved(i, float(fused[i])) for i in picked + extra]
+
+    def _retrieved(self, i: int, score: float) -> Retrieved:
+        c = self.index.chunks[i]
+        meta = self.index.doc_meta(c.document)
+        return Retrieved(c, score, meta.get("status", "current"), str(meta.get("date", "")), meta.get("issuer", ""),
+                         meta.get("replaced_by"), meta.get("doc_type", ""), tuple(meta.get("amended_by") or ()))
+
+    def from_ids(self, chunk_ids: list[str]) -> list[Retrieved]:
+        """The excerpts of an earlier run, in its order (to replay later steps on frozen inputs). Statuses are
+        those of the current AS_OF_DATE. Raises KeyError for an id the index does not have (index rebuilt)."""
+        pos = {c.chunk_id: n for n, c in enumerate(self.index.chunks)}
+        return [self._retrieved(pos[cid], 0.0) for cid in chunk_ids]

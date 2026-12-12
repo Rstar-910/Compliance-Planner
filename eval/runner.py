@@ -166,11 +166,11 @@ async def judge(rt: Runtime, judge_model: str, scenario: dict, items: list[dict]
 
 
 async def run_one(rt: Runtime, scenario: dict, selection: dict[str, StepSelection] | None,
-                  panel: JudgePanel, per_answer_cap: float | None) -> ScenarioResult:
+                  panel: JudgePanel, per_answer_cap: float | None, frozen: dict | None = None) -> ScenarioResult:
     budget = RequestBudget(cap_usd=per_answer_cap)
     t0 = time.perf_counter()
     try:
-        answer = await rt.planner.plan(scenario["scenario"], budget, selection=selection, trace=True)
+        answer = await rt.planner.plan(scenario["scenario"], budget, selection=selection, trace=True, frozen=frozen)
     except BudgetExceeded as e:
         if e.scope == "total":
             raise   # the run's money is gone: stop the whole evaluation
@@ -208,7 +208,8 @@ async def run_one(rt: Runtime, scenario: dict, selection: dict[str, StepSelectio
 
 async def evaluate(rt: Runtime, scenarios: list[dict], panel: JudgePanel,
                    selection: dict[str, StepSelection] | None = None, concurrency: int = 4,
-                   per_answer_cap: float | None = None) -> EvalSummary:
+                   per_answer_cap: float | None = None, frozen: dict[str, dict] | None = None) -> EvalSummary:
+    """frozen: scenario id -> saved inputs ({"analysis", "chunk_ids"}) to replay draft + verify only."""
     sem = asyncio.Semaphore(concurrency)
     stop: list[BaseException] = []
 
@@ -217,7 +218,8 @@ async def evaluate(rt: Runtime, scenarios: list[dict], panel: JudgePanel,
             if stop:
                 return None   # a daily quota or the money ran out: don't start new scenarios
             try:
-                return await run_one(rt, s, selection, panel, per_answer_cap)
+                return await run_one(rt, s, selection, panel, per_answer_cap,
+                                     frozen=(frozen or {}).get(s["id"]) if frozen is not None else None)
             except (QuotaExhausted, BudgetExceeded) as e:
                 stop.append(e)
                 return None

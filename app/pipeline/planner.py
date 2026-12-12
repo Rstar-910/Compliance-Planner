@@ -207,25 +207,30 @@ class Planner:
         grown = len([i for k in ("plan", "not_allowed") for i in (bigger.get(k) or []) if isinstance(i, dict)])
         return bigger if grown >= items else draft
 
-    async def plan(self, scenario: str, budget: RequestBudget,
-                   selection: dict[str, StepSelection] | None = None, trace: bool = False) -> dict:
+    async def plan(self, scenario: str, budget: RequestBudget, selection: dict[str, StepSelection] | None = None,
+                   trace: bool = False, frozen: dict | None = None) -> dict:
+        """frozen = {"analysis": ..., "chunk_ids": [...]} replays a saved understand output and its excerpts
+        (eval.run --replay): only draft and verify run, so a change to them is measured on identical inputs."""
         t0 = time.perf_counter()
         sel = selection or self.selection
         models_used: list[dict] = []
         stats = {"citations": 0, "bad_quotes": 0, "relabelled": 0, "dropped_items": 0, "llm_unsupported": 0,
                  "superseded_redirected": 0, "superseded_dropped": 0, "quotes_trimmed": 0}
 
-        # 1. understand
-        try:
-            analysis = await self._json_step("understand", sel["understand"].chain, prompts.UNDERSTAND_SYSTEM,
-                                             prompts.understand_user(scenario), budget, models_used)
-        except PipelineError:
-            analysis = {}
-        queries = [str(q) for q in (analysis.get("queries") or []) if q][:6]
-        queries += [str(i) for i in (analysis.get("issues") or [])][:3]
+        if frozen is not None:
+            analysis, retrieved = frozen["analysis"] or {}, self.retriever.from_ids(frozen["chunk_ids"])
+        else:
+            # 1. understand
+            try:
+                analysis = await self._json_step("understand", sel["understand"].chain, prompts.UNDERSTAND_SYSTEM,
+                                                 prompts.understand_user(scenario), budget, models_used)
+            except PipelineError:
+                analysis = {}
+            queries = [str(q) for q in (analysis.get("queries") or []) if q][:6]
+            queries += [str(i) for i in (analysis.get("issues") or [])][:3]
 
-        # 2. retrieve (CPU-bound embedding -> worker thread, keeps the event loop responsive)
-        retrieved = await asyncio.to_thread(self.retriever.search, [scenario] + queries)
+            # 2. retrieve (CPU-bound embedding -> worker thread, keeps the event loop responsive)
+            retrieved = await asyncio.to_thread(self.retriever.search, [scenario] + queries)
         retrieved, excerpts, labels = self._fit_excerpts(scenario, analysis, retrieved, sel["draft"].chain, stats)
 
         # 3. draft

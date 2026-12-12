@@ -1,0 +1,13 @@
+{
+  "_about": "Step-wise retrieval labels (python -m eval.steps retrieve): scenario id -> key point number (as in eval/scenarios.jsonl) -> regex matching the text that states the point's rule on its gold page. 'Requirement shown' recall counts a point when a chunk sent to the drafter, on a gold page, matches. A starting set (points the drafter missed in a full run, 2026-12-11), each checked against its page.",
+  "S01": {"2": "open api", "7": "family"},
+  "S03": {"5": "net.?worth", "6": "due diligence"},
+  "S05": {"3": "5,000|penalt", "4": "suspen"},
+  "S08": {"3": "liquidity"},
+  "S09": {"4": "adverse technical incident", "5": "vapt", "6": "undertaking", "7": "t\\s*\\+\\s*30|30 working days", "8": "vendor code"},
+  "S11": {"2": "april 1, 2026|1st april|april 01, 2026"},
+  "S12": {"3": "5 level|five level|category", "5": "mock"},
+  "S13": {"3": "version"},
+  "S14": {"4": "inform|terminat"},
+  "S17": {"3": "deficienc"}
+}

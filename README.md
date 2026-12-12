@@ -221,6 +221,30 @@ It pairs only the scenarios judged in both runs and prints every metric, the sco
 then repeats quality per split and per category and lists the scenarios that moved by 0.1 or more either way. It warns
 when the two runs were graded by different judges, because a judge change moves scores on its own.
 
+### Step-wise evaluation
+
+End-to-end runs are noisy: the understand step writes different search queries on every run, which changes the
+excerpts, the draft and the score. The same system scored 0.681, 0.875 and 0.890 on the same 6 held-out scenarios.
+[eval/steps.py](eval/steps.py) measures one step with the others held fixed:
+
+```bash
+python -m eval.steps snapshot reports/eval.answers.jsonl --out eval/snapshots/run.jsonl   # freeze queries + excerpts
+python -m eval.steps retrieve --snapshot eval/snapshots/run.jsonl --set neighbors=0     # retrieval only, no model calls
+python -m eval.steps understand --runs 3                                                  # understand step, sampled
+python -m eval.run --replay eval/snapshots/run.jsonl --split held_out --out reports/replay_x.csv   # draft + verify only
+```
+
+| Step | Held fixed | Measured |
+|---|---|---|
+| understand | the scenario | gold-page recall of its queries, sampled several times, and how much it varies |
+| retrieve | the queries (from a snapshot) | gold-page recall; **requirement-shown recall**: whether the text stating the rule ([eval/evidence.json](eval/evidence.json)) is among the chunks sent, not just its page; words sent |
+| draft + verify | the understand output and excerpts (`--replay`) | the usual graded metrics, so two drafter or verifier versions are compared on identical inputs with `eval.compare` |
+
+A snapshot records a fingerprint of the index, and a replay refuses one made with another index. Retrieval is tuned on
+dev scenarios only; held-out ones are measured, never tuned on. Page recall alone hid a real gap. On the 18 labelled
+points, the rule's text reached the drafter for 8 with `neighbors: 0` and 13 with `neighbors: 6`, while gold-page recall
+was 0.928 for both.
+
 ### Diagnosing quality
 
 ```bash

@@ -154,6 +154,9 @@ def evaluate_main():
     ap.add_argument("--out", default="reports/eval.csv")
     ap.add_argument("--limit", type=int, default=0, help="only the first N scenarios")
     ap.add_argument("--ids", default="", help="only these scenario ids, comma-separated (e.g. to re-run a few)")
+    ap.add_argument("--replay", default="",
+                    help="snapshot from `python -m eval.steps snapshot`: replay its saved understand output and "
+                         "excerpts, so only draft + verify run (step-wise evaluation)")
     ap.add_argument("--no-fallback", action="store_true",
                     help="measure the selected model per step only: no fallback models (an answer that cannot be "
                          "made fails instead; combine with MAX_RETRIES for flaky providers)")
@@ -183,7 +186,17 @@ def evaluate_main():
         scenarios = [sc for sc in scenarios if sc["id"] in wanted]
     if args.limit:
         scenarios = scenarios[: args.limit]
+    frozen = None
+    if args.replay:
+        from eval.steps import frozen_inputs, load_snapshot
+        try:
+            snap_meta, rows = load_snapshot(ROOT / args.replay, s.index_dir)
+            frozen = frozen_inputs(rows, scenarios)
+        except ValueError as e:
+            sys.exit(f"error: --replay {args.replay}: {e}")
     run_meta = _run_metadata(s, args)
+    if frozen is not None:
+        run_meta["replay"] = {"snapshot": args.replay, **snap_meta}
     cache = ResponseCache(ROOT / "reports/cache/llm_cache.jsonl") if args.cache else None
     rt = build_runtime(s, ledger=BudgetLedger(args.budget_usd), cache=cache)
     panel = _judge_panel(rt.router.models, s.pipeline_path, args.judge, args.judge_alt)
@@ -193,7 +206,7 @@ def evaluate_main():
             selection = ({k: StepSelection(model=v.model) for k, v in rt.planner.selection.items()}
                          if args.no_fallback else None)
             return await evaluate(rt, scenarios, panel, selection=selection, concurrency=args.concurrency,
-                                  per_answer_cap=s.per_request_cap_usd)
+                                  per_answer_cap=s.per_request_cap_usd, frozen=frozen)
         finally:
             await rt.router.aclose()
 
