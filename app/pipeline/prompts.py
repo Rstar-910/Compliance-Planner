@@ -66,12 +66,8 @@ and within the same
    responsible. Include EVERY requirement in the excerpts that applies:
    registrations/empanelment, exchange approvals, thresholds and numbers (e.g. orders per second, fees,
    deadlines), technical controls (API keys, static IP, authentication), hosting, order tagging,
-   risk management, client undertakings/terms, audits, and who is responsible.
-   An excerpt often states SEVERAL requirements (e.g. criteria, documents or undertakings to submit, turnaround
-   times, codes or IDs issued, penalties and other consequences, who may use something): give each its own step
-   with its own quote - do not stop at the first requirement of an excerpt. When a rule lists several items
-   (e.g. OAuth and two-factor authentication, a list of accepted certifications), keep the whole list.
-   6-15 plan steps is typical. One requirement per step; do not merge unrelated requirements.
+   risk management, client undertakings/terms, audits, and who is responsible. 5-12 plan steps is typical.
+   One requirement per step; do not merge unrelated requirements.
 5. Answer the question actually asked: the FIRST plan or not_allowed item states the bottom line (is it allowed /
    what is the current rule), with its citation. When a later document amends or replaces an earlier one, say what
    the current rule is and which document it replaced.
