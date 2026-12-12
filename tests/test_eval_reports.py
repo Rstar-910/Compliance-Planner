@@ -157,3 +157,33 @@ def test_rejudge_grades_only_the_unjudged_answers_and_the_run_round_trips(tmp_pa
     back = load_results(out)
     assert [(r.id, r.judged, r.quality, r.judge) for r in back] == [(r.id, r.judged, r.quality, r.judge)
                                                                      for r in results]
+
+
+def test_merge_takes_each_scenarios_first_produced_answer(tmp_path, monkeypatch):
+    from eval import merge as m
+    from eval.runner import write_run
+    scen = [{**SCEN, "id": i} for i in ("T1", "T2")]
+    sfile = tmp_path / "s.jsonl"
+    sfile.write_text("\n".join(json.dumps(s) for s in scen))
+    meta = {"run": {"git_commit": "abc", "config_sha256": {}, "eval_file": str(sfile), "scenarios_sha256": "x"},
+            "judge": {"primary": "j1"}, "eval_spend_usd": 0.1}
+    ok = scoring.combine(SCEN, scoring.deterministic_checks(SCEN, ANSWER, {}), HEDGED)
+
+    def res(i, produced):
+        if not produced:
+            return ScenarioResult(i, False, "AllModelsFailed: rate limited")
+        return ScenarioResult(i, True, judged=True, quality=ok["quality"], accuracy=ok["accuracy"],
+                              answer=ANSWER, judge=HEDGED, judge_model="j1")
+    a, b = tmp_path / "a.csv", tmp_path / "b.csv"
+    write_run(a, summarize([res("T1", True), res("T2", False)]), scen, meta)
+    write_run(b, summarize([res("T2", True)]), scen[1:], meta)
+    m.main([str(tmp_path / "all.csv"), str(a), str(b)])
+    merged = json.loads((tmp_path / "all.summary.json").read_text())
+    assert merged["ok"] == 2 and merged["unjudged"] == 0 and merged["eval_spend_usd"] == 0.2
+    assert merged["merged_from"] == [{"file": "a.csv", "ids": ["T1"]}, {"file": "b.csv", "ids": ["T2"]}]
+    assert merged["section_accuracy"]                                   # recomputed from the stored verdicts
+    # runs made from different code are not merged unless forced
+    write_run(b, summarize([res("T2", True)]), scen[1:], {**meta, "run": {**meta["run"], "git_commit": "def"}})
+    with pytest.raises(SystemExit):
+        m.main([str(tmp_path / "all.csv"), str(a), str(b)])
+    m.main([str(tmp_path / "all.csv"), str(a), str(b), "--force"])
