@@ -33,8 +33,8 @@ Other endpoints:
 
 ## Results
 
-The eval set has 48 scenarios: 28 dev and 20 held-out. 14 of the held-out ones were added after the review
-submission, written from the documents before any system was run on them. Every run is graded by the same judge
+The eval set has 48 scenarios: 28 dev and 20 held-out. 14 of the held-out ones were added later, written
+from the documents before any system was run on them. Every run is graded by the same judge
 (GPT-OSS-120B on Groq) with the same scoring. Intervals are 95% bootstrap intervals over scenarios, and comparisons are
 paired scenario by scenario (`python -m eval.compare`). Each run's files are in `reports/`: per-scenario CSV, full
 answers with judge verdicts and traces, and a summary.
@@ -42,9 +42,9 @@ answers with judge verdicts and traces, and a summary.
 | Run (all 48 scenarios) | Quality [95% CI] | Dev | Held-out | Accuracy | Citation recall | Hallucination | Cost / answer | Latency p50 / p95 |
 |---|---|---|---|---|---|---|---|---|
 | **Current** (`eval`) | **0.815 [0.76, 0.87]** | 0.836 | 0.787 | 0.721 | 0.946 | 3.5% | $0.0145 | 49 s / 88 s |
-| Review submission (`eval_shipped` + `eval_ship_ho`) | 0.783 [0.72, 0.84] | 0.806 | 0.751 | 0.683 | 0.935 | 7.4% | $0.0121 | 47 s / 78 s |
+| Previous version (`eval_shipped` + `eval_ship_ho`) | 0.783 [0.72, 0.84] | 0.806 | 0.751 | 0.683 | 0.935 | 7.4% | $0.0121 | 47 s / 78 s |
 
-Both use Nemotron-ultra (NVIDIA's API) on every step. What changed since the review submission:
+Both use Nemotron-ultra (NVIDIA's API) on every step. What changed since the previous version:
 - **Retrieval adds the adjacent chunk on the same page for each of the 6 best hits** (`neighbors: 6`), because a
   rule often continues in the next clause. The sentence stating the rule, not just its page, then reaches the drafter
   for 13 of 18 hand-labelled key points instead of 8 (see Step-wise evaluation).
@@ -61,7 +61,7 @@ is consistent, but one run of each cannot rule out noise.
 
 | Held-out run (20 scenarios) | Quality | Answered |
 |---|---|---|
-| Review submission (`eval_ship_ho`) | 0.693 | 20 |
+| Previous version (`eval_ship_ho`) | 0.693 | 20 |
 | A: current retrieval and verifier, plus a draft rule "give every requirement its own step" (`eval_A_ho`) | 0.783 | 19 |
 | C: current retrieval and verifier, without that rule (`eval_C_ho`) | 0.783 | 19 |
 | Current: C plus the cut-off repair (`eval`) | 0.787 | 20 |
@@ -71,7 +71,7 @@ is consistent, but one run of each cannot rule out noise.
   answered.
 - **C and the current version differ only in that repair.** On the 19 scenarios both answered they still differ by
   −0.045 [−0.145, +0.039]. That is the noise of a single run.
-- **The review submission's held-out run was a low draw.** The same code scored the 6 original held-out scenarios at
+- **The previous version's held-out run was a low draw.** The same code scored the 6 original held-out scenarios at
   0.875 in `eval_shipped`, which is why it scores 0.751 on held-out in the first table.
 - **The cause** is mostly the understand step: it writes different search queries on every run (none of 6 scenarios
   got the same queries twice), and the excerpts, the draft and the score follow. Step-wise evaluation (below) measures
@@ -84,7 +84,7 @@ Other findings from the current run:
 - **One answer (U05) was returned without the LLM check.** NVIDIA was rate-limiting for a few minutes. The answer is
   flagged (`verification.llm_check: unavailable`, and the `X-Verification` header) and is counted as it is.
 - **Held-out is below dev, and the gap tracks topic.** The 6 original held-out scenarios score 0.95; the 14 added
-  after the review submission score 0.72. Those 14 lean on the research-analyst rules (docs 13–15): 43% of their
+  later score 0.72. Those 14 lean on the research-analyst rules (docs 13–15): 43% of their
   answer-key citations, against 4% in dev and none in the original 6. So the system is weaker on research-analyst
   questions, which dev barely covers, although those documents are about 30% of the pages. The next step is
   research-analyst scenarios in dev, tuned there, with held-out left untouched.
@@ -101,14 +101,14 @@ Other findings from the current run:
 |---|---|---|---|---|---|---|---|
 | Baseline, before tuning (`eval_baseline`) | ultra / ultra / ultra | 0.743 [0.66, 0.82] | 0.646 | 0.824 | 2.6% | $0.0103 | 53 s / 122 s |
 | After tuning (`eval_p5e_dev` + `_heldout`) | ultra / ultra / ultra | 0.822 [0.75, 0.89] | 0.745 | 0.933 | 3.8% | $0.0120 | 77 s / 151 s |
-| Review submission (`eval_shipped`) | ultra / ultra / ultra | 0.818 [0.75, 0.88] | 0.743 | 0.945 | 9.7% | $0.0121 | 43 s / 77 s |
+| Previous version (`eval_shipped`) | ultra / ultra / ultra | 0.818 [0.75, 0.88] | 0.743 | 0.945 | 9.7% | $0.0121 | 43 s / 77 s |
 | Budget profile (`eval_budget`) | ultra / flash-lite / skip | 0.773 [0.71, 0.83] | 0.687 | 0.910 | 6.2% | $0.0020 | 14 s / 28 s |
 
 ("ultra" is Nemotron-ultra on NVIDIA's API; "flash-lite" is Gemini Flash-Lite.)
 
 - **Tuning gain:** on the dev split, quality rose by +0.071 [+0.014, +0.133] over the baseline
   (`python -m eval.compare reports/eval_baseline.csv reports/eval_p5e_dev.csv`).
-- **Two runs of the same system:** the review-submission run differs from the tuned one only by the clause-number fix in
+- **Two runs of the same system:** the previous-version run differs from the tuned one only by the clause-number fix in
   extraction. Paired over all 34 scenarios they differ by −0.004 [−0.061, +0.054]. Single scenarios move by up to
   ±0.37 between runs.
 - **The judge's hallucination verdicts vary between runs** (3.8% and 9.7% for the same system). Most are on not-allowed
