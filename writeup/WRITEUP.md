@@ -1,80 +1,74 @@
 # Compliance Planner: write-up
 
-Repository: https://github.com/Rstar-910/Compliance-Planner. Numbers are from `reports/`: 48 eval scenarios (28 dev, 20 held-out), one judge (GPT-OSS-120B), 95% bootstrap intervals over scenarios, comparisons paired scenario by scenario. Quality = 0.6·accuracy + 0.2·citation recall + 0.2·(1 − hallucination rate); the README defines each metric. An engineering exercise, not legal advice.
+Code: https://github.com/Rstar-910/Compliance-Planner. All numbers come from the files in `reports/`. I test on 48 scenarios: 28 "dev" scenarios that I tuned on, and 20 "held-out" ones that I kept aside to check I didn't overfit. One model (GPT-OSS-120B) grades every answer. Scores are shown with a 95% range in brackets, which says how much the score could move with a different set of scenarios. When I compare two versions, I compare them on the same scenarios. Quality = 0.6 × accuracy + 0.2 × citation recall + 0.2 × (1 − hallucination rate); the README explains each part. This is an engineering exercise, not legal advice.
 
 ## 1. Pipeline, and how documents are prepared and found
 
-**understand → retrieve → draft → verify.** The LLM is trusted only to read and write. Pages, quotes and which document is in force are all checked by code. Each LLM step is a slot the optimiser fills.
+There are four steps: understand → retrieve → draft → verify. My main rule: the LLM only reads and writes. Anything code can check, such as page numbers, quotes and which document is in force, is checked by code. Each LLM step can use a different model, and the optimiser picks it.
 
-- **Preparation** (`ingest`, at image build). PDFs are extracted page by page; DOCX pages follow Word's stored page breaks. Each fix answers a problem the documents actually have: struck-out redline text is dropped (doc 16, 142k characters); "Prior to the substitution…" footnotes are cut, so old wording is never cited as current; OCR text replaces the text layer where it finds words the layer lacks (doc 03's "hosted on brokers' cloud servers" extracts as "hosted servers"); clause numbers are rejoined to their text. Chunks start at clause numbers and never cross a page, so every citation has an exact page.
+**Preparing the documents.** When the Docker image is built, the documents are split into pages and small chunks. Most of the cleanup fixes real problems in these files. Doc 16 contains deleted text shown with strike-through (142k characters), so I remove it. Some footnotes quote old wording ("Prior to the substitution…"), so I cut them, or the old rule would look current. Some PDFs are missing words in their text (doc 03's "hosted on brokers' cloud servers" comes out as "hosted servers"), so for those pages I use OCR, which reads the text from the page image. A chunk never crosses a page, so every citation points to an exact page.
 
-- **Supersession map** (`data/supersession.yaml`, hand-checked). It records each document's date and status, what replaces or amends what, and the authority order (SEBI regulations > SEBI circulars > NSE circulars > NSE FAQ). Statuses are recomputed for `AS_OF_DATE`, so a document not yet in force is never retrieved.
+**Which document is in force.** I read the documents and wrote a file by hand (`data/supersession.yaml`) that records each document's date, which document replaces or amends which, and which source wins when two disagree: SEBI regulations, then SEBI circulars, then NSE circulars, then the NSE FAQ. A document that isn't in force yet is never used.
 
-- **Retrieval** (no LLM). Each search query from understand runs on BM25 and on a local embedding model (bge-small, ONNX, no API key); the two rankings are fused with RRF. The draft sees 28 excerpts, one per page, plus the next clause on the same page for the 6 best hits, because a rule often continues there. Superseded documents rank lower and pull in their replacement's matching text.
-- **Draft.** Produces plan / not_allowed / open_questions. Every item cites an excerpt and a verbatim quote. Documents are listed newest in force first, with their amend links.
-- **Verify.** Deterministic checks first: each quote must be on the cited page; the document and page come from the chunk, never from the model; a citation to a superseded document moves to the same wording in its replacement, or is dropped. Then an LLM check that each quote supports its claim, given each document's in-force date. A rejected claim becomes a "Not confirmed" open question instead of disappearing.
+**Retrieval** uses no LLM. Each search query from the understand step runs two searches: keyword search (BM25) and meaning-based search with a small embedding model that runs locally. I merge the two ranked lists into one. The drafter then gets 28 excerpts, one per page, plus the next clause after the 6 best hits, because a rule often continues in the next clause. Old, replaced documents rank lower, and the matching text from the document that replaced them is added.
 
-- **Tried and dropped, all measured:** local rerankers (no recall gain, +4–8 s), drafter "thinking" (less complete answers), bge-base (no gain, 4× slower), Docling (slow, 1.3 GB, drops clause numbers).
+**Draft and verify.** The drafter writes the plan, what is not allowed, and open questions. Every item must cite an excerpt with an exact quote. Code then checks each quote: it must really be on the cited page, and the document name and page number come from our index, never from the model. A quote from a replaced document is swapped for the same wording in the new document, or removed. Finally, an LLM checks that each quote actually supports its claim. If it doesn't, the claim is moved to the open questions instead of being deleted.
+
+I also tried a few things and dropped them because they didn't help: a reranking model (no better results, 4–8 s slower), letting the drafter "think" first (shorter, less complete answers) and a bigger embedding model (no better, 4× slower).
 
 ## 2. How the model search works, and its results
 
-`optimize` runs the strongest combination as a reference and predicts every other combination's cost from its tokens per step. It then tries cheaper models one step at a time, biggest cost share first: each candidate is screened on 6 dev scenarios and pruned if quality + 1 SE is below the bar (0.8); survivors run all 28 dev scenarios. One hard budget covers pipeline and judge calls; responses are cached per (model, prompt), so shared steps are never paid twice, and a model whose daily quota runs out is skipped while the search continues.
-
-It tried 9 models from 3 providers and spent $0.21, graded by MiniMax (Groq's free tier could not carry the search).
+`optimize` first runs the strongest model on every step. That run tells it how many tokens each step uses, so it can work out what any other combination of models would cost. It then tries cheaper models, one step at a time. Each candidate first runs on 6 scenarios; if it is clearly below the 0.8 quality bar, it is dropped early to save money. The ones that look good run all 28 dev scenarios. The whole search has a hard spending limit, and answers are cached, so the same call is never paid for twice. It tried 9 models from 3 providers and spent $0.21.
 
 | understand | draft | verify | scenarios | quality | cost / answer | p50 | result |
 |---|---|---|---|---|---|---|---|
 | Nemotron-ultra | Nemotron-ultra | Nemotron-ultra | 28 | 0.806 | $0.0124 | 77 s | reference, meets bar |
-| ultra | Nemotron-bolt / -lightning / GPT-OSS-20B | ultra | 6 | 0.51–0.68 | $0.0024–0.0046 | 28–49 s | pruned |
+| ultra | Nemotron-bolt / -lightning / GPT-OSS-20B | ultra | 6 | 0.51–0.68 | $0.0024–0.0046 | 28–49 s | dropped early |
 | ultra | Gemini Flash-Lite | ultra | 28 | 0.803 | $0.0035 | 28 s | passed |
 | ultra | Flash-Lite | skip | 28 | **0.816** | **$0.0020** | 14 s | **passed: chosen** |
-| 8 other models | Flash-Lite | skip | 6 | 0.62–0.74 | $0.0012–0.0021 | 9–47 s | all pruned |
+| 8 other models | Flash-Lite | skip | 6 | 0.62–0.74 | $0.0012–0.0021 | 9–47 s | dropped early |
 
-**A confirmation run with the main judge changed the decision.** On all 34 scenarios the chosen combination scored 0.773 [0.71, 0.83], with held-out 0.708: below the bar, losing most on amended, not-allowed and unsettled scenarios. So the shipped selection is the reference, Nemotron-ultra on every step. The current version scores **0.815 [0.76, 0.87]** on all 48 scenarios (dev 0.84, held-out 0.79), with accuracy 0.72 and citation recall 0.95. Held-out splits by topic: 6 scenarios with no research-analyst citations score 0.95; the other 14 score 0.72 and lean on research-analyst rules (43% of their answer-key citations, 4% in dev). The cheap combination ships as a budget profile (`SELECTED_CONFIG=config/selected.budget.yaml`).
+(p50 is the median time per answer. "skip" means the LLM check in verify is turned off; the code checks still run.)
+
+A second check changed my decision. The search was graded by a cheaper model (MiniMax), because Groq's free tier couldn't handle it. When I re-checked the chosen combination with my main grader on all 34 scenarios I had then, it scored 0.773, below the bar (0.708 on held-out). So I kept Nemotron-ultra on every step. The current version scores **0.815 [0.76, 0.87]** on all 48 scenarios (dev 0.84, held-out 0.79), with accuracy 0.72 and citation recall 0.95. Held-out is lower because of its topics: the 6 held-out scenarios without research-analyst rules score 0.95, and the other 14 score 0.72. Research-analyst rules make up 43% of the correct citations in those 14, but only 4% in dev, so I hadn't tuned for them. The cheap combination is still available as a "budget" setting.
 
 ## 3. Cost per answer before and after optimisation
 
-**Before (the reference): $0.0121 per answer.** 74% of it is the draft (8.3k input tokens, from the 28 excerpts), 20% the LLM verify and 5% understand.
+With Nemotron-ultra on every step, an answer costs $0.0121. The draft step is 74% of that, because it reads the 28 excerpts (about 8,300 tokens); the LLM check is 20% and understand 5%. The optimiser's choice costs $0.0020, 84% less, for two reasons: the draft moved to Gemini Flash-Lite, which is 6× cheaper, and the LLM check is skipped. The median time also fell from 43–77 s to 14 s. I still use the expensive setting because the cheap one is 0.05 below the bar; switching takes one setting.
 
-**After (the optimiser's choice): $0.0020 per answer (−84%).** Two things drove the change:
-- the draft moved to Gemini Flash-Lite, 6× cheaper per token;
-- the LLM verify was skipped; the deterministic quote checks still run.
+Better answers also cost more. More excerpts and a retry for too-short drafts raised cost from $0.0103 to $0.0121 and quality by +0.071 on dev. Adding the next clause raised cost to $0.0145 (+20%) and quality by +0.032.
 
-Median latency fell from 43–77 s to 14 s. We still ship the reference, because the cheap profile is 0.05 below the bar under the main judge; switching profiles is one environment variable. Tuning the pipeline (more excerpts, an expand retry) raised cost from $0.0103 to $0.0121 per answer. It bought +0.071 [+0.014, +0.133] quality on dev, paired against the baseline. Adding the clause after each top hit then raised it to $0.0145 (+20%), for +0.032 [−0.014, +0.080] quality (48 scenarios).
+## 4. A wrong answer, how I caught it, and what I changed
 
-## 4. A wrong answer, how we caught it, and what we changed
+Scenario S10: a research analyst whose only clients are mutual funds and insurers wants to stop recording calls from December 2026. The newer RA Regulations (doc 14, page 21) say call recordings must be kept "with all clients", but then make an exception: recording calls with institutional investors "shall not be mandatory". Mutual funds and insurers are institutional investors, so they can stop.
 
-**The scenario (S10):** an RA serving only mutual funds and insurers wants to stop recording calls from December 2026. Can it?
+An early run answered "Continue maintaining call recordings for all clients including institutional investors", citing an older document from February 2026. Every quote was real and on its page, so the code checks passed it. The model hadn't invented anything; it had used the older document. I caught it because each test scenario also lists wrong statements a good answer must not make, and the grader flagged this one. A hand check of 40 of the grader's verdicts confirmed it.
 
-**What the rule says.** The amended RA Regulations (doc 14 p.21) require "records of communication including emails, call recordings… with all clients", followed by: "Provided that the requirement to maintain call recordings of communications with clients which are institutional investors shall not be mandatory."
+My first fix was in the draft prompt: documents are now listed newest first, and the prompt says the newer or higher-ranked document wins. The next two runs still missed. One cited the right page but ignored the exception. The other got it right, but the LLM check rejected it because the quote doesn't mention December 2026. So I also told the LLM check when each document came into force.
 
-- **The wrong answer** (baseline run): "Continue maintaining call recordings for all clients including institutional investors", citing the Feb 2026 master circular. Every quote was verbatim and on its page, so the deterministic check passed it. This was a wrong reading, not an invented citation.
-- **How we caught it.** Each eval scenario lists false statements a correct answer must not make; the judge flagged this answer for "Call recordings remain mandatory for institutional investor clients", and a hand check of 40 judge verdicts confirmed it.
-- **What we changed.** The draft prompt now lists documents newest in force first, with amend links, and states precedence: a later or higher-ranked document wins on the point it changes.
-- **Two later runs** fell short: one cited doc 14 p.21 (the right page) but read the main clause without its proviso; the next drafted the right answer, but the LLM verifier rejected it because the quote does not mention December 2026 (safe, but not useful).
-- **We gave the verifier each document's in-force date.** S10 still flips: it was right in 2 of the 5 runs made while building the current version, and the final run again follows the February master circular. Every quote is faithful, so no verify check can catch it: the drafter chose the older document. The fix belongs in the draft step; draft replay can now test it on fixed excerpts.
+S10 is still unstable: it was right in 2 of 5 runs, and the final run used the older document again. The quotes are always real, so the checks can't catch it; the problem is which document the drafter picks. The next fix belongs in the draft step.
 
 ## 5. What broke under parallel load or provider failure, and the fixes
 
-These problems were found by an in-process load suite (the real app against a fake provider, with compressed time) and a chaos run against the container.
+I found these with load tests (the real app against a fake model provider that I can make slow or broken) and a "chaos" test against the running container.
 
-- **Overload: every request started, none finished.** With 20 requests and capacity for 3, first-come-first-served queues let each new request's first step jump ahead of the later steps of running requests: 0 of 20 finished, and all 20 paid for a first call. *Fix:* waiting calls are served earliest deadline first, and a request that cannot be served in time gets a 429 with `Retry-After` before spending anything. *Now:* 3 of 20 complete (the maximum possible), and 17 get 429.
-- **The budget refused requests while money was left.** Each in-flight call reserves its worst-case cost, and a draft reserves about twice what it costs. So parallel drafts locked out requests that could have been paid for. *Fix:* a request waits for reservations to settle, up to its deadline. With $0.15 for 30 requests, 20 now answer instead of 12, using 95% of the budget instead of 60%; the budget is never crossed.
-- **A long `Retry-After` stalled every request for 60 s.** A primary model returned 429 with `Retry-After: 60`, and later steps queued behind it. *Fix:* if the expected wait exceeds the queue limit, the call falls back to the next model at once.
-- **Free-tier surprises.** Groq's daily token cap stopped the optimiser mid-run (*fix:* the candidate is skipped and the search continues). Gemini's hidden thinking tokens truncated its JSON (*fix:* a capped reasoning effort).
-- **Our own second job tripped the provider.** A verifier measurement (many short calls) on the same NVIDIA key during the final eval was followed by 8 minutes of 429s, and 23 of 48 answers failed. They were re-run from the same commit and merged (`eval.merge` checks that code, configs and key match); step measurements now send one call at a time.
-- **Chaos run** (concurrency 30, 60 requests, every step's primary model broken: down, rate-limited, flaky, or hanging): 60 of 60 answered; the rate-limited model peaked at exactly its configured 25 requests per minute; server spend equals the sum of the per-response `X-Cost-USD` headers.
+- **Under heavy load, no request finished.** With 20 requests and room for only 3, new requests kept jumping ahead of requests already halfway done. 0 of 20 finished, and all 20 paid for their first call. Now the request closest to its deadline goes first, and a request that can't finish in time gets an immediate "busy, retry later" (429) before spending anything. Now 3 of 20 finish (the most possible) and 17 get a 429.
+- **The budget refused requests while money was left.** Before each call, the system sets aside the most it could cost, and a draft usually costs about half of that. So drafts running in parallel blocked requests that could have been paid for. Now a request waits a little for those amounts to be settled. With $0.15 for 30 requests, 20 are answered instead of 12, and the budget is never exceeded.
+- **One slow provider held everything up for 60 s.** A provider said "retry in 60 s", and later steps waited behind it. Now, if the wait is too long, the call moves to the next model straight away.
+- **Free-tier limits.** Groq's daily token limit stopped the optimiser halfway, so a model that hits its limit is now skipped. Gemini's hidden "thinking" used up its output space and cut off its answer, so I limited the thinking.
+- **I overloaded the provider myself.** During the final evaluation I ran another test on the same NVIDIA key, and 23 of 48 answers failed with rate-limit errors. I re-ran them on the same code and merged the results, and my tests now send one call at a time.
+- **Chaos test** (30 requests at a time, 60 in total, with the main model of every step down, rate-limited, failing at random or hanging): all 60 were answered, the rate-limited model never went over its limit of 25 requests per minute, and the total cost the server recorded matched the sum of the costs it reported per request.
 
 ## 6. Step-wise evaluation and next steps
 
-**Step-wise evaluation.** End-to-end runs are too noisy to judge a change. Sampled 3 times on 27 dev scenarios, the understand step never wrote the same queries twice, and their page recall moved by 0.10 between samples, so single scenarios move by up to ±0.37 between runs. Each step is now measured with the others held fixed:
-- **Retrieve**, from frozen queries, with no model calls: does the sentence stating the rule reach the drafter, not just its page? The next-clause change raised this from 8 to 13 of 18 labelled key points; page recall stayed at 0.93.
-- **Draft**, replayed on frozen excerpts (`eval.run --replay`), so two drafters are compared on identical inputs.
-- **Verify**, on 42 hand-labelled claims from real runs: it rejected 1 of 20 supported claims (a hard case whose two quotes disagree) and kept 4 of 22 unsupported ones, the same in all 3 runs; 2 claims rejected inside their full answer were kept when checked with fewer claims, so verdicts likely depend on what shares the call.
+Running the whole pipeline is too random to judge one change. The understand step writes different search queries every time, so a single scenario's score can move by up to ±0.37 between runs. So I also test each step on its own, with the others fixed:
+- **Retrieve:** with saved search queries, does the sentence stating the rule reach the drafter? Adding the next clause raised this from 8 to 13 of 18 key points checked by hand.
+- **Draft:** two drafters can be compared on exactly the same excerpts (`eval.run --replay`).
+- **Verify:** on 42 claims labelled by hand as supported or not, the LLM check wrongly rejected 1 of 20 good claims and wrongly accepted 4 of 22 bad ones, the same in all 3 runs.
 
-**Next steps:**
-- **Plan coverage.** Plan key points score 0.63, against 0.88 for prohibitions, and they are 131 of the 171 key points: the biggest lever on accuracy. I'd draft per issue, so multi-part scenarios aren't cut short.
-- **Research-analyst scenarios in dev**, where the held-out gap comes from; held-out stays untouched.
-- **A stable understand step** (for example, merging the queries of two samples), then two or three runs per configuration.
-- **Precedence in the draft** (S10), tested with draft replay on the amended scenarios, the weakest category (0.70).
-- **Latency and cost.** Median 49 s with Nemotron-ultra; a stronger cheap drafter, or routing per scenario (cheap first, escalating when verification drops claims), could lift the budget profile (14 s, $0.002) over the bar.
+What I would work on next:
+- **Plan steps.** They score 0.63, against 0.88 for "not allowed" items, and they are 131 of the 171 things checked, so they matter most. I'd draft one issue at a time so long scenarios don't get cut short.
+- **More research-analyst scenarios in dev**, since that's where the held-out gap comes from.
+- **A more stable understand step,** for example by combining the queries from two runs.
+- **Picking the newer document in the draft** (like S10), tested on the amended scenarios, the weakest group (0.70).
+- **Speed and cost.** Answers typically take 49 s with Nemotron-ultra. A better cheap model, or trying the cheap model first and switching only when the checks remove claims, could make the budget setting (14 s, $0.002) good enough.
