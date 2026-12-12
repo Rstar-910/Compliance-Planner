@@ -91,3 +91,37 @@ def test_every_evidence_label_matches_its_gold_page():
     for (sid, n), rx in steps.load_evidence().items():
         gold = scen[sid]["must_include"][n - 1]["citations"]
         assert any(rx.search(pages.get((c["document"], c["page"]), "")) for c in gold), (sid, n)
+
+
+def test_verify_claim_set_is_well_formed():
+    """Labels and verdicts use the fixed vocabulary, and every quote is on its cited page (as the verifier saw it)."""
+    pages = {(r["document"], r["page"]): " ".join(r["text"].split()) for r in map(json.loads, open(INDEX_DIR / "pages.jsonl"))}
+    claims = steps.load_claims()
+    assert len({c["id"] for c in claims}) == len(claims) >= 40
+    for c in claims:
+        assert c["label"] in ("supported", "unsupported") and c["kind"] in ("plan", "not_allowed"), c["id"]
+        assert c["verifier_in_run"] in ("accepted", "rejected"), c["id"]
+        for cit in c["item"]["citations"]:
+            assert " ".join(cit["quote"].split()) in pages[(cit["document"], cit["page"])], c["id"]
+
+
+async def test_verify_step_is_scored_against_the_labels(index, models_yaml, tmp_path):  # noqa: F811
+    cit = [{"document": "03_NSE_2025-05-05_Implementation-Standards.pdf", "page": 2, "quote": "static IP"}]
+
+    def claim(i, kind, label, run="r", scen="S1"):
+        key = "step" if kind == "plan" else "what"
+        return {"id": i, "scenario": scen, "kind": kind, "item": {key: i, "why": "w", "citations": cit},
+                "label": label, "source_run": run, "verifier_in_run": "accepted"}
+    claims = [claim("A", "plan", "supported"), claim("B", "plan", "unsupported"),
+              claim("C", "not_allowed", "unsupported"), claim("D", "plan", "supported", scen="S2")]
+    assert [[c["id"] for c in b] for b in steps.claim_batches(claims)] == [["A", "B", "C"], ["D"]]
+    fake = FakeLLM(verify_rejects={"P2"})          # in each batch: rejects the 2nd plan item (B), keeps the rest
+    rt = runtime(index, models_yaml, tmp_path, fake)
+    got = await steps.verify_samples(rt.planner, claims, ["big"], runs=2, budget_usd=1.0)
+    assert got == {"A": [True, True], "B": [False, False], "C": [True, True], "D": [True, True]}
+    assert [step for _, step in fake.calls] == ["verify"] * 4                      # 2 batches x 2 runs, verify only
+    rep = steps.verify_report(claims, got)
+    assert rep["false_rejection_rate"] == 0.0 and rep["false_acceptance_rate"] == 0.5    # C kept, B rejected
+    assert rep["failed_calls"] == 0 and rep["claims_with_changing_verdict"] == 0
+    assert [w["id"] for w in rep["wrong"]] == ["C"]
+    assert rep["in_the_original_runs"]["false_acceptance_rate"] == 1.0

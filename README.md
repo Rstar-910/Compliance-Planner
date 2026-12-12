@@ -232,6 +232,7 @@ python -m eval.steps snapshot reports/eval.answers.jsonl --out eval/snapshots/ru
 python -m eval.steps retrieve --snapshot eval/snapshots/run.jsonl --set neighbors=0     # retrieval only, no model calls
 python -m eval.steps understand --runs 3                                                  # understand step, sampled
 python -m eval.run --replay eval/snapshots/run.jsonl --split held_out --out reports/replay_x.csv   # draft + verify only
+python -m eval.steps verify --runs 3 [--model gemini-flash]                             # verifier on labelled claims
 ```
 
 | Step | Held fixed | Measured |
@@ -239,6 +240,7 @@ python -m eval.run --replay eval/snapshots/run.jsonl --split held_out --out repo
 | understand | the scenario | gold-page recall of its queries, sampled several times, and how much it varies |
 | retrieve | the queries (from a snapshot) | gold-page recall; **requirement-shown recall**: whether the text stating the rule ([eval/evidence.json](eval/evidence.json)) is among the chunks sent, not just its page; words sent |
 | draft + verify | the understand output and excerpts (`--replay`) | the usual graded metrics, so two drafter or verifier versions are compared on identical inputs with `eval.compare` |
+| verify | 42 real claims with their citations, hand-labelled ([eval/verify_claims.jsonl](eval/verify_claims.jsonl)) | false-rejection rate (a supported claim moved to the open questions) and false-acceptance rate (an unsupported one kept), and how often a verdict flips between runs |
 
 A snapshot records a fingerprint of the index, and a replay refuses one made with another index. Retrieval is tuned on
 dev scenarios only; held-out ones are measured, never tuned on. Page recall alone hid a real gap. On the 18 labelled

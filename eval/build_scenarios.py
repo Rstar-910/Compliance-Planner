@@ -422,6 +422,10 @@ add("N13", "A SEBI-registered research analyst wants to use an AI service run by
           "uses AI tools", ("14", 20), ("15", 12)),
         P("The RA remains solely responsible for research services based on the AI tool's output and for "
           "compliance with the law", ("14", 20), ("15", 12)),
+        # Checked 2026-12-12: the nearest text is the CERT-In SaaS advisory (15 p.27-28, Annexure F p.75-76). It
+        # advises keeping "critical data" in India, but it concerns SaaS for governance, risk and compliance
+        # functions, and its critical data is risk, audit and system data: it does not settle client data
+        # processed abroad by an AI tool. Answers that cite it as a requirement for this case go beyond it.
         OQ("Whether client data may be processed or stored by an AI provider outside India is not addressed by "
            "the documents"),
     ], stale=[("13", 18), ("13", 20)])

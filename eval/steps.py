@@ -15,6 +15,9 @@ steps fixed measures a change where it happens.
     python -m eval.run --replay eval/snapshots/final.jsonl [--split held_out] ...
         Draft + verify on the frozen inputs, graded as usual: two versions of the drafter (or verifier) compared
         on identical excerpts, then paired with `python -m eval.compare`.
+    python -m eval.steps verify [--runs 3] [--model gemini-flash]
+        The verify step alone, on hand-labelled claims from real runs (eval/verify_claims.jsonl): how often it
+        rejects a supported claim and keeps an unsupported one (verify calls only, no judge).
 
 Retrieval is tuned on dev only: held-out scenarios may be measured, never tuned on.
 """
@@ -31,6 +34,7 @@ from statistics import fmean
 
 ROOT = Path(__file__).resolve().parent.parent
 EVIDENCE = ROOT / "eval/evidence.json"
+CLAIMS = ROOT / "eval/verify_claims.jsonl"
 
 
 # ---------------------------------------------------------------- snapshots
@@ -166,6 +170,73 @@ def understand_report(retriever, scenarios: list[dict], samples: dict[str, list[
             "scenarios_with_identical_queries": identical}
 
 
+# ---------------------------------------------------------------- verify step
+def load_claims(path: Path = CLAIMS) -> list[dict]:
+    """eval/verify_claims.jsonl: real plan / not_allowed items with their citations, hand-labelled."""
+    return [r for r in map(json.loads, filter(str.strip, path.read_text().splitlines())) if "id" in r]
+
+
+def claim_batches(claims: list[dict]) -> list[list[dict]]:
+    """One batch per answer the claims came from (run, scenario): the verifier checks an answer's claims together."""
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for c in claims:
+        groups.setdefault((c["source_run"], c["scenario"]), []).append(c)
+    return list(groups.values())
+
+
+async def verify_samples(planner, claims: list[dict], chain: list[str], runs: int,
+                         budget_usd: float) -> dict[str, list[bool | None]]:
+    """{claim id: [accepted? per run]}, from the planner's own verify step; None where the call failed."""
+    from app.llm.budget import RequestBudget
+    from app.llm.types import AllModelsFailed, BudgetExceeded
+    from app.pipeline.planner import PipelineError
+    sem = asyncio.Semaphore(2)
+
+    async def one(batch):
+        plan = [c["item"] for c in batch if c["kind"] == "plan"]
+        na = [c["item"] for c in batch if c["kind"] != "plan"]
+        async with sem:
+            try:
+                kp, kn, _ = await planner._llm_verify(plan, na, chain, RequestBudget(cap_usd=budget_usd), [],
+                                                      {"llm_unsupported": 0})
+            except (AllModelsFailed, PipelineError, BudgetExceeded):
+                return {c["id"]: None for c in batch}
+        kept = {id(x) for x in kp + kn}
+        return {c["id"]: id(c["item"]) in kept for c in batch}
+
+    out: dict[str, list[bool | None]] = {c["id"]: [] for c in claims}
+    for _ in range(runs):
+        for res in await asyncio.gather(*[one(b) for b in claim_batches(claims)]):
+            for k, v in res.items():
+                out[k].append(v)
+    return out
+
+
+def verify_report(claims: list[dict], samples: dict[str, list[bool | None]]) -> dict:
+    """Error rates of the verifier against the labels, over all verdicts, and how often a claim's verdict flips.
+
+    false_rejection_rate: share of verdicts on supported claims that reject them (a correct item moved to the
+    open questions); false_acceptance_rate: share of verdicts on unsupported claims that keep them."""
+    def rates(verdicts: dict[str, list[bool | None]]) -> dict:
+        sup = [v for c in claims if c["label"] == "supported" for v in verdicts[c["id"]] if v is not None]
+        uns = [v for c in claims if c["label"] == "unsupported" for v in verdicts[c["id"]] if v is not None]
+        return {"verdicts": len(sup) + len(uns),
+                "false_rejection_rate": round(sup.count(False) / len(sup), 4) if sup else None,
+                "false_acceptance_rate": round(uns.count(True) / len(uns), 4) if uns else None,
+                "agreement": round((sup.count(True) + uns.count(False)) / max(1, len(sup) + len(uns)), 4)}
+
+    in_run = {c["id"]: [c["verifier_in_run"] == "accepted"] for c in claims}
+    wrong = [{"id": c["id"], "scenario": c["scenario"], "label": c["label"],
+              "accepted": samples[c["id"]], "note": c.get("note", "")}
+             for c in claims if any(v is not None and v != (c["label"] == "supported") for v in samples[c["id"]])]
+    return {"claims": len(claims), "supported": sum(c["label"] == "supported" for c in claims),
+            "runs": max((len(v) for v in samples.values()), default=0),
+            **rates(samples),
+            "failed_calls": sum(v is None for vs in samples.values() for v in vs),
+            "claims_with_changing_verdict": sum(len({v for v in vs if v is not None}) > 1 for vs in samples.values()),
+            "in_the_original_runs": rates(in_run), "wrong": wrong}
+
+
 # ---------------------------------------------------------------- CLI
 def main(argv: list[str] | None = None) -> None:
     from app.config import settings
@@ -187,12 +258,41 @@ def main(argv: list[str] | None = None) -> None:
     un.add_argument("--split", default="dev", choices=["dev", "held_out", "all"])
     un.add_argument("--ids", default="")
     un.add_argument("--budget-usd", type=float, default=0.5)
+    ve = sub.add_parser("verify", help="the verify step on hand-labelled claims")
+    ve.add_argument("--claims", type=Path, default=CLAIMS)
+    ve.add_argument("--runs", type=int, default=3)
+    ve.add_argument("--model", default="", help="verify model (default: the selected one, without fallbacks)")
+    ve.add_argument("--budget-usd", type=float, default=0.5)
+    ve.add_argument("--json", action="store_true", help="also print the claims it got wrong")
     a = ap.parse_args(argv)
     s = settings()
 
     if a.cmd == "snapshot":
         n = make_snapshot(a.answers, a.out, s.index_dir)
         print(f"snapshot of {n} scenarios -> {a.out}")
+        return
+    if a.cmd == "verify":
+        from app.config import load_models
+        from app.llm.budget import BudgetLedger
+        from app.runtime import build_runtime
+        if a.model and a.model not in load_models(s.models_path):
+            ap.error(f"--model {a.model}: not in {s.models_path}")
+        rt = build_runtime(s, ledger=BudgetLedger(a.budget_usd))
+        chain = [a.model] if a.model else rt.planner.selection["verify"].chain[:1]
+        if chain == ["skip"]:
+            ap.error("the verify step is skipped in config/selected.yaml: name a model with --model")
+        claims = load_claims(a.claims)
+
+        async def go_verify():
+            try:
+                return await verify_samples(rt.planner, claims, chain, a.runs, a.budget_usd)
+            finally:
+                await rt.router.aclose()
+        rep = verify_report(claims, asyncio.run(go_verify()))
+        wrong = rep.pop("wrong")
+        print(json.dumps({"model": chain[0], **rep}, indent=2))
+        if a.json:
+            print(json.dumps(wrong, indent=1, ensure_ascii=False))
         return
     scenarios = load_scenarios(ROOT / "eval/scenarios.jsonl", a.split)
     if a.split != "dev":
