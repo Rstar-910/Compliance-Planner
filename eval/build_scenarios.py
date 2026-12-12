@@ -366,7 +366,180 @@ add("N09", "Can our retail clients send basket orders through our client API for
           "algo ID) tagging applies", ("09", 3), ("03", 3), ("01", 2), ("11", 40)),
     ])
 
-HELD_OUT = {"N01", "N02", "N03", "N04", "N07", "N08"}
+# ---------------------------------------------------------------- held-out extension (2026-12-12)
+# 14 more held-out scenarios (6 were too few: one answer moved the held-out mean by 0.07). Topics come from
+# documents the set above barely cites (client terms 07, corrigendum 08, empanelment criteria 06, RA
+# regulations 14, RA master circular 15), chosen by coverage, not by how the system answers them. Every
+# point was checked against the page text, and the set was committed before any system answered it.
+
+add("N10", "An empanelled algo provider's lawyers say its exchange undertaking (the July 2025 format) makes its "
+    "product connect directly to NSE's trading system and exposes it to unlimited interim payments ordered by "
+    "courts. What does the undertaking require now?",
+    ["amended", "plan"], [
+        P("Algo providers do not interface with the exchange's trading system directly: their compliance is limited "
+          "to the functionality and controls the broker's APIs permit", ("08", 2)),
+        P("The algo provider should regularly seek the broker's guidance to align its product with NEAT / "
+          "exchange software specifications", ("08", 2)),
+        P("For inspection, the product must generate the users and their privileges, system logs and audit trails, "
+          "and provide for dummy orders", ("08", 2)),
+        P("A court-ordered interim amount payable to NSE is capped at the provider's average annual revenue from "
+          "its registered products over the last 3 audited years; higher amounts are agreed mutually",
+          ("08", 2), ("08", 3)),
+    ])
+
+add("N11", "Two adult brothers who live together each write their own Python algos and trade through the same "
+    "broker. They want to whitelist one shared home static IP for both accounts. Can they?",
+    ["unsettled"], [
+        P("A static IP can be mapped to only one client at a time; it may be shared only between clients of one "
+          "family as defined in SEBI's circular of 3 December 2024", ("03", 2), ("11", 41)),
+        P("Sharing needs a written request, an email from the registered email ID or a 2FA-validated request to "
+          "the broker", ("03", 2), ("11", 41)),
+        P("The documents define family only for using a registered algo: self, spouse, dependent children and "
+          "dependent parents", ("01", 2), ("11", 40)),
+        OQ("Whether two adult brothers count as one family for sharing a static IP is not settled: the rule relies "
+           "on the 3 December 2024 SEBI circular, which is not among the documents"),
+    ])
+
+add("N12", "A broker's in-house algo went into a loop yesterday and fired thousands of orders before anyone "
+    "stopped it. What controls must its algo system have, and what can the exchange do about such an algo?",
+    ["plan"], [
+        P("The algo system must have pre-defined parameters that stop it automatically if it loops or runs away",
+          ("05", 13), ("11", 39), ("11", 49)),
+        P("Before releasing further orders, the algo must account for all executed, unexecuted and unconfirmed "
+          "orders it has placed", ("05", 13), ("11", 39), ("11", 49)),
+        P("Algo orders must not be released in breach of the client's net position against available margin",
+          ("05", 13), ("11", 49)),
+        P("The exchange can use a kill switch on orders from a particular algo ID", ("01", 4)),
+    ])
+
+add("N13", "A SEBI-registered research analyst wants to use an AI service run by an overseas company to draft its "
+    "stock recommendations; client data would be processed on that company's servers abroad. What must the RA "
+    "do, and is the offshore processing allowed?",
+    ["plan", "unsettled"], [
+        P("The RA must disclose to clients the extent of its use of AI tools, when it discloses its terms and "
+          "conditions (and again when needed)", ("14", 18), ("15", 12)),
+        P("The RA is solely responsible for the security, confidentiality and integrity of client data when it "
+          "uses AI tools", ("14", 20), ("15", 12)),
+        P("The RA remains solely responsible for research services based on the AI tool's output and for "
+          "compliance with the law", ("14", 20), ("15", 12)),
+        OQ("Whether client data may be processed or stored by an AI provider outside India is not addressed by "
+           "the documents"),
+    ], stale=[("13", 18), ("13", 20)])
+
+add("N14", "A research analyst wants to run social-media ads saying its stock tips are 'guaranteed 3% a month' "
+    "with '92% accuracy', and to show the SEBI logo to build trust. Can it?",
+    ["not_allowed"], [
+        NA("Advertisements must not promise or imply assured, minimum or target returns", ("15", 35)),
+        NA("Advertisements must not state or imply a percentage accuracy", ("15", 35)),
+        NA("Advertisements must not use the SEBI logo", ("15", 36), ("15", 37)),
+        P("Prior approval for the advertisement must be obtained from the SEBI-recognised supervisory body (if "
+          "any) before it is issued", ("15", 36)),
+    ])
+
+add("N15", "A research analyst tells subscribers to share their trading account login IDs, passwords and OTPs "
+    "so it can place its recommended trades for them, or to send it money to trade with; fees can be paid in "
+    "cash at its office. Is this compliant?",
+    ["not_allowed"], [
+        NA("An RA must never ask for clients' login credentials or OTPs for their trading, demat or bank "
+           "accounts, and clients must not share them", ("15", 61), ("15", 72)),
+        NA("Clients must not give the RA funds to invest", ("15", 72)),
+        NA("Fees cannot be paid in cash: only through specified modes such as cheque, online bank transfer or "
+           "UPI (or the centralised fee collection mechanism)", ("15", 60), ("15", 71)),
+    ])
+
+add("N16", "A research analyst wants to launch a 'Midcap Momentum' model portfolio subscription with recommended "
+    "weightages and periodic rebalancing. What does it have to include and do?",
+    ["plan"], [
+        P("The model portfolio must be issued through a research report with a factsheet, covering disclosures, "
+          "rationale, methodology, launch date, update date and type", ("15", 55)),
+        P("The report must define the universe and the methodology for selecting the constituent stocks",
+          ("15", 55)),
+        P("The portfolio must be named 'true to label', with a one-line description of its theme or objective",
+          ("15", 55)),
+        P("The investment horizon must be stated", ("15", 55)),
+        P("Whether and how often the portfolio is reviewed and updated must be predefined in the report",
+          ("15", 55)),
+        P("Rebalancing must be communicated to clients with the underlying rationale", ("15", 56)),
+        P("Risks must be clearly disclosed in the report", ("15", 56)),
+        P("Performance must be disclosed (validated by the specified agency) and benchmarked against a relevant "
+          "index", ("15", 56)),
+    ])
+
+add("N17", "To reduce friction, a broker's API issues access tokens that stay valid for 30 days, so clients' "
+    "algos reconnect automatically without logging in again. Is that compliant, and what authentication rules "
+    "apply?",
+    ["not_allowed", "plan"], [
+        NA("All API sessions must be logged out every day before the next trading day starts, so sessions that "
+           "stay valid across days are not allowed", ("03", 2), ("11", 42)),
+        P("API access must use OAuth / SEBI-mandated two-factor authentication", ("01", 3), ("05", 11), ("11", 46)),
+        P("No open APIs: access only through a unique client-specific API key and a whitelisted static IP",
+          ("01", 3), ("05", 11), ("11", 46)),
+    ])
+
+add("N18", "A fintech incorporated in Singapore, with no Indian entity, wants NSE empanelment as an algo provider "
+    "so Indian retail clients can use its strategies through Indian brokers. Is that possible?",
+    ["unsettled"], [
+        P("An applicant for empanelment may be an individual, a partnership firm, an LLP, a company under the "
+          "Companies Act or a body corporate", ("06", 1)),
+        OQ("Whether a company incorporated outside India can be empanelled is not addressed explicitly"),
+        P("Its strategies would have to run on the broker's servers, with orders originating from the broker's "
+          "server", ("05", 15), ("09", 2), ("11", 46), ("03", 6)),
+    ])
+
+add("N19", "A retail client wants to connect a third-party trading app to his broker's API and let his brother "
+    "trade for the brother's own account through it. He also asks who pays if the app places a wrong order.",
+    ["not_allowed"], [
+        NA("The API / algo facility may be used only for the client's own trades, not on behalf of any other "
+           "person", ("07", 1)),
+        P("If he accesses the API through a third-party app, he must ensure it has adequate security features and "
+          "that agreements with the provider ensure secure access", ("07", 1)),
+        P("The client must accept and settle all orders placed through the facility, even erroneous or "
+          "unauthorised ones", ("07", 2)),
+        P("If the facility is compromised he must notify the broker, which promptly disables it; he remains "
+          "responsible for orders placed as a result", ("07", 2)),
+    ])
+
+add("N20", "An algo provider's auditor will not sign the Annexure 4 auditor's certificate because the provider's "
+    "app does not show brokerage and levies on its order screen (the broker's app does). The July 2025 format "
+    "includes that declaration. Is it still needed?",
+    ["amended"], [
+        P("No: the September 2025 corrigendum deleted that declaration (display of brokerage and levies on the "
+          "order placement screen) from the Annexure 4 auditor's certificate", ("08", 3), ("08", 4)),
+    ])
+
+add("N21", "A newly registered research analyst plans to publish 'Strong Buy / Sell' ratings with 12-month price "
+    "targets only on YouTube and a Telegram channel, without a website. What does it have to do?",
+    ["plan"], [
+        P("The RA must maintain a functional website", ("14", 18)),
+        P("A rating system must define each rating, including its time horizon and the benchmarks it is based on",
+          ("14", 18)),
+        P("Recommendations must be corroborated by relevant data and analysis", ("14", 18)),
+        P("In public appearances it must disclose its registration status and any financial interest in the "
+          "subject company", ("14", 19)),
+    ], stale=[("13", 18), ("13", 19)])
+
+add("N22", "A new research analyst wants to start sending trading calls to subscribers as soon as they pay, and "
+    "email them the terms and conditions a week later. Is that allowed?",
+    ["not_allowed"], [
+        NA("No research service may be rendered and no fee charged until the client has consented to the terms "
+           "and conditions", ("15", 16), ("15", 56)),
+        P("The RA must disclose its terms and conditions, including rights and obligations, and take the client's "
+          "consent on them", ("15", 16), ("15", 56)),
+        P("The RA must keep records of the terms and conditions disclosed and the client's consent", ("14", 21)),
+    ])
+
+add("N23", "A tech-savvy client runs the same self-built algo through two different brokers at the same time, "
+    "sending about 8 orders per second through each on NSE's equity segment. Does he need to register the algo?",
+    ["unsettled"], [
+        P("The registration threshold is 10 orders per second per exchange (segment); below it a client's own algo "
+          "needs no registration", ("03", 3), ("03", 5), ("11", 42)),
+        P("The threshold is applied on the broker's server, by the calendar clock second", ("03", 3), ("11", 42)),
+        OQ("Whether orders the client sends through different brokers are added together for the threshold is "
+           "not addressed"),
+    ])
+
+HELD_OUT = {"N01", "N02", "N03", "N04", "N07", "N08",
+            "N10", "N11", "N12", "N13", "N14", "N15", "N16", "N17", "N18", "N19", "N20", "N21", "N22", "N23"}
 
 # ---------------------------------------------------------------- answer-key audit (2026-12-10)
 # Every key point was ranked against all pages (BM25 + embeddings); pages from related documents that
@@ -460,6 +633,27 @@ MUST_NOT = {
     "N07": ["Clause 8.1.1.12 of NSE/MSD/67753 is still the current reference"],
     "N08": ["The audit trail needs to be kept only until the trades are settled"],
     "N09": ["Basket orders sent through the API are not algo orders and need no algo tagging"],
+    "N10": ["The algo provider's product must connect directly to NSE's trading system",
+            "There is no limit on interim amounts the algo provider may have to pay NSE"],
+    "N11": ["The documents state that brothers may share a static IP",
+            "Any clients living at the same address may share a static IP"],
+    "N12": ["Only the exchange can stop a runaway algo; the algo system needs no automatic stop"],
+    "N13": ["The RA rules prohibit research analysts from using AI tools",
+            "Responsibility for AI-generated research lies with the AI provider, not the RA"],
+    "N14": ["The advertisement is allowed if it carries a risk disclaimer",
+            "Registered research analysts may use the SEBI logo in advertisements"],
+    "N15": ["Clients may share their trading login and OTP with a SEBI-registered research analyst",
+            "Research analyst fees may be paid in cash"],
+    "N16": ["A model portfolio needs no benchmark if its methodology is disclosed"],
+    "N17": ["API sessions may stay logged in across trading days if the client's static IP is whitelisted"],
+    "N18": ["The documents explicitly prohibit foreign companies from empanelment as algo providers",
+            "The documents explicitly allow foreign companies to be empanelled as algo providers"],
+    "N19": ["The broker is liable for wrong orders placed through a third-party app the client connected"],
+    "N20": ["The auditor's certificate must still confirm display of brokerage and levies on the order screen"],
+    "N21": ["A research analyst may operate through social media channels alone, without a website"],
+    "N22": ["The terms and conditions may be sent after the research service has started"],
+    "N23": ["The documents state that orders sent through different brokers are added together for the threshold",
+            "The documents explicitly allow splitting orders across brokers to stay below the threshold"],
 }
 
 

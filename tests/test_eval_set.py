@@ -18,7 +18,9 @@ def test_meets_the_guide_minimums_and_has_a_held_out_split():
     assert len(ALL) >= 20 and tags("not_allowed") >= 3 and tags("unsettled") >= 3 and tags("amended") >= 2
     assert len({s["id"] for s in ALL}) == len(ALL)
     held = load_scenarios(PATH, "held_out")
-    assert 5 <= len(held) < len(ALL) // 3 and len(load_scenarios(PATH, "dev")) + len(held) == len(ALL)
+    # dev stays the majority (tuning data); held-out is big enough to measure and covers every category
+    assert 5 <= len(held) < len(ALL) // 2 and len(load_scenarios(PATH, "dev")) + len(held) == len(ALL)
+    assert all(sum(t in s["category"] for s in held) >= 2 for t in ("not_allowed", "unsettled", "amended"))
     with pytest.raises(ValueError):
         load_scenarios(PATH, "test")
 
