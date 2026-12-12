@@ -483,3 +483,32 @@ async def test_verifier_sees_the_answer_date_and_each_quotes_in_force_date(index
     claims = json.loads(seen[0].split("Claims:\n", 1)[1])
     sources = [e["source"] for c in claims for e in c["evidence"]]
     assert sources and all(re.match(r"D\d\d \(.+, in force from \d{4}-\d\d-\d\d\)$", s) for s in sources)
+
+
+# ---------------------------------------------------------------- cut-off drafts
+def test_salvage_keeps_complete_items_of_a_cut_off_json_object():
+    from app.pipeline.planner import salvage_json
+    cut = ('{"plan": [{"step": "A {x}", "why": "w", "citations": [{"chunk": "C1", "quote": "q \\"x\\" ]"}]}, '
+           '{"step": "B", "why": "w", "citations": []}], "not_allowed": [{"what": "N", "alt')
+    assert salvage_json(cut) == {"plan": [{"step": "A {x}", "why": "w",
+                                           "citations": [{"chunk": "C1", "quote": 'q "x" ]'}]},
+                                          {"step": "B", "why": "w", "citations": []}]}
+    assert salvage_json('{"plan": [{"step": "only half') is None and salvage_json("no json") is None
+
+
+async def test_a_draft_cut_off_even_after_repair_keeps_its_complete_items(index, models_yaml, tmp_path):
+    class CutOff(FakeLLM):
+        """Every draft reply (and its repair) is cut off part-way through the not_allowed item."""
+        async def __call__(self, http, cfg, req):
+            text, i, o = await super().__call__(http, cfg, req)
+            if any("Excerpts:" in m["content"] for m in req.messages) and '"not_allowed"' in text:
+                text = text[: text.index('"not_allowed"') + 30]
+            return text, i, o
+
+    rt = runtime(index, models_yaml, tmp_path, CutOff())
+    out = await rt.planner.plan(SCENARIO, RequestBudget(cap_usd=1.0))
+    assert [p["step"] for p in out["plan"]] == ["Register the algo with the exchange", "Whitelist a static IP"]
+    assert any(m["step"] == "draft:repair" for m in out["usage"]["models"])     # the repair was tried first
+    for item in out["plan"]:                                                    # salvaged items are verified
+        for c in item["citations"]:
+            assert find_quote(c["quote"], index.pages[(c["document"], c["page"])])

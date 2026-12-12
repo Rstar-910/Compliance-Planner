@@ -168,6 +168,14 @@ def verify_user(claims: list[dict], as_of=None) -> str:
 JSON_REPAIR = ("Your previous reply was not a valid JSON object (it may have been cut off at the length limit). Reply "
                "again with ONLY the complete JSON object, no prose: keep the same items, in shorter wording.")
 
+# A draft that is not valid JSON was usually cut off at the output limit by a long list of requirements. Asking for
+# the same items again ran into the same limit (N12: draft and repair both ~6,000 tokens), so the repair caps the
+# answer's size. Only failed drafts get this message; other answers are unaffected.
+DRAFT_REPAIR = ("Your previous reply was not a valid JSON object: it was most likely cut off at the length limit. "
+                "Reply again with ONLY the complete JSON object, no prose, and keep it compact so it fits: at most 12 "
+                "plan items, 6 not_allowed items and 5 open_questions (keep the most important), one short sentence "
+                "per field and one citation per item.")
+
 
 def draft_expand(n_items: int, n_issues: int) -> str:
     return (f"Your answer has only {n_items} plan/not_allowed item(s) for {n_issues} issues. Reply again with the "

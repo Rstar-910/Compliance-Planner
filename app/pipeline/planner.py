@@ -55,6 +55,39 @@ def parse_json(text: str) -> dict:
     raise ValueError("no JSON object found")
 
 
+def salvage_json(text: str) -> dict | None:
+    """The longest prefix of a cut-off JSON object that ends at a complete element, closed off: a draft cut off at
+    the output limit keeps the items it finished and drops the one cut mid-way. None if nothing can be saved."""
+    start = text.find("{")
+    if start < 0:
+        return None
+    stack: list[str] = []
+    cuts: list[tuple[int, str]] = []        # (position after a complete element, closers needed there)
+    in_str = esc = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_str:
+            esc, in_str = (False, in_str) if esc else (ch == "\\", ch != '"')
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]" and stack:
+            stack.pop()
+            if not stack:
+                return None                   # a complete object: parse_json would have handled it
+            cuts.append((i + 1, "".join(reversed(stack))))
+    for end, closers in reversed(cuts):
+        try:
+            v = json.loads(text[start:end] + closers)
+        except ValueError:
+            continue
+        if isinstance(v, dict):
+            return v
+    return None
+
+
 _NOT_COVERED = re.compile(r"\b(excerpts|documents|circulars|sources|texts?)\b[^.]{0,40}\b(do|does|did)\s*(not|n't)\s+"
                           r"(address|cover|mention|specify|discuss|deal with|say|state|regulate)", re.I)
 
@@ -126,7 +159,8 @@ class Planner:
         # One repair attempt on the same model that answered, then the rest of the chain.
         repair = ChatRequest(messages=req.messages + [{"role": "assistant",
                                                        "content": res.text[:self._echo_chars(chain, step)]},
-                                                      {"role": "user", "content": prompts.JSON_REPAIR}],
+                                                      {"role": "user", "content": prompts.DRAFT_REPAIR
+                                                       if step == "draft" else prompts.JSON_REPAIR}],
                              max_tokens=self._max_tokens(step), json_mode=True)
         rest = [res.model_id] + [m for m in chain if m != res.model_id]
         res2 = await self.router.chat(step, rest, repair, budget)
@@ -134,6 +168,16 @@ class Planner:
         try:
             return parse_json(res2.text)
         except ValueError as e:
+            if step == "draft":
+                # Still cut off: keep the complete items of whichever reply has more of them (the verifier checks
+                # each one's citations as usual) rather than fail the whole answer. Not for understand / verify:
+                # a cut-off verify reply would silently pass the claims it did not reach.
+                saved = [x for x in (salvage_json(res2.text), salvage_json(res.text)) if x]
+                saved = [x for x in saved if any(isinstance(i, dict) for k in ("plan", "not_allowed")
+                                                 for i in (x.get(k) or []))]
+                if saved:
+                    log.warning("step=draft: output cut off even after repair; kept the complete items")
+                    return max(saved, key=lambda x: sum(len(x.get(k) or []) for k in ("plan", "not_allowed")))
             raise PipelineError(f"step '{step}': model output was not valid JSON after repair") from e
 
     async def _expand_if_thin(self, draft: dict, analysis: dict, chain: list[str], system: str, user: str,
